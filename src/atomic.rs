@@ -513,9 +513,9 @@ mod tests {
     #[test]
     fn executable_link_replaces_destination_and_survives_source_sweep() {
         let dir = tempdir().unwrap();
-        let source_dir = dir.path().join("builds/old");
+        let source_dir = dir.path().join("source/old");
         let source = source_dir.join("tool");
-        let destination = dir.path().join("ws/test-abcd/tool");
+        let destination = dir.path().join("dest/a/tool");
         write_executable_bytes_atomically(&source, b"stable build").unwrap();
         write_executable_bytes_atomically(&destination, b"obsolete build").unwrap();
 
@@ -536,8 +536,8 @@ mod tests {
     #[test]
     fn executable_link_idempotency_leaves_no_temp_sibling() {
         let dir = tempdir().unwrap();
-        let source = dir.path().join("builds/current/tool");
-        let destination = dir.path().join("workspaces/ws_test/tool");
+        let source = dir.path().join("source/current/tool");
+        let destination = dir.path().join("dest/b/tool");
         write_executable_bytes_atomically(&source, b"stable build").unwrap();
 
         link_executable_atomically(&source, &destination).unwrap();
