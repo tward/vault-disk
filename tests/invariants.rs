@@ -116,7 +116,9 @@ fn uncounted_sync_violations(source: &str) -> Vec<usize> {
         }
         let is_comment = line.trim_start().starts_with("//");
         if !is_comment && contains_sync_identifier(line) {
-            let counted = last_nonblank.is_some_and(|prev| prev.contains("count_fsync("));
+            let counted = last_nonblank.is_some_and(|prev| {
+                !prev.trim_start().starts_with("//") && prev.contains("count_fsync(")
+            });
             if !counted {
                 violations.push(i + 1);
             }
@@ -186,6 +188,9 @@ fn fsync_check_reports_only_uncounted_calls() {
 
     let commented = "// f.sync_all();\nfn main() {}\n";
     assert!(uncounted_sync_violations(commented).is_empty());
+
+    let commented_count = "fn main() {\n    // count_fsync();\n    f.sync_all();\n}\n";
+    assert_eq!(uncounted_sync_violations(commented_count), vec![3]);
 
     let whole_identifier = "fn main() {\n    resync_data();\n    my_sync_all();\n}\n";
     assert!(uncounted_sync_violations(whole_identifier).is_empty());
