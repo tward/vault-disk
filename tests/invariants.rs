@@ -1,6 +1,8 @@
 //! Invariant checks for the crate itself: the dependency tree must stay free
-//! of C-toolchain crates so the crate builds without a C compiler.
+//! of C-toolchain crates so the crate builds without a C compiler, and every
+//! fsync call in `src/` must be counted through `vault_disk::atomic::testkit`.
 
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const FORBIDDEN: [&str; 4] = ["cc", "cmake", "bindgen", "pkg-config"];
@@ -81,4 +83,110 @@ fn violation_check_accepts_substring_names() {
 fn violation_check_accepts_clean_output() {
     let output = "vault-disk v0.1.0\nserde v1.0.229\nsha2 v0.11.2\nthiserror v2.0.21\n";
     assert!(find_violations(output).is_empty());
+}
+
+/// Whether `line` contains `sync_all` or `sync_data` as a whole identifier.
+/// `sync_file_data`, `resync_data`, and `my_sync_all` are not matches.
+fn contains_sync_identifier(line: &str) -> bool {
+    ["sync_all", "sync_data"].iter().any(|needle| {
+        line.match_indices(needle).any(|(idx, match_str)| {
+            let before_ok = idx == 0 || {
+                let c = line.as_bytes()[idx - 1];
+                !c.is_ascii_alphanumeric() && c != b'_'
+            };
+            let after = idx + match_str.len();
+            let after_ok = after == line.len() || {
+                let c = line.as_bytes()[after];
+                !c.is_ascii_alphanumeric() && c != b'_'
+            };
+            before_ok && after_ok
+        })
+    })
+}
+
+/// Line numbers (1-based) of non-comment lines that call `sync_all` or
+/// `sync_data` but whose nearest preceding non-blank line is not a call to
+/// `count_fsync()`.
+fn uncounted_sync_violations(source: &str) -> Vec<usize> {
+    let mut violations = Vec::new();
+    let mut last_nonblank: Option<&str> = None;
+    for (i, line) in source.lines().enumerate() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let is_comment = line.trim_start().starts_with("//");
+        if !is_comment && contains_sync_identifier(line) {
+            let counted = last_nonblank.is_some_and(|prev| prev.contains("count_fsync("));
+            if !counted {
+                violations.push(i + 1);
+            }
+        }
+        last_nonblank = Some(line);
+    }
+    violations
+}
+
+fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.filter_map(std::result::Result::ok) {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_rs_files(&path, out);
+        } else if path.extension().is_some_and(|ext| ext == "rs") {
+            out.push(path);
+        }
+    }
+}
+
+#[test]
+fn every_sync_call_in_src_is_counted() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = Vec::new();
+    collect_rs_files(&src, &mut files);
+    files.sort();
+    let mut sync_sites = 0usize;
+    let mut violations: Vec<(PathBuf, usize)> = Vec::new();
+    for file in &files {
+        let text = std::fs::read_to_string(file)
+            .unwrap_or_else(|e| panic!("failed to read {file:?}: {e}"));
+        for line in text.lines() {
+            if !line.trim_start().starts_with("//") && contains_sync_identifier(line) {
+                sync_sites += 1;
+            }
+        }
+        for line in uncounted_sync_violations(&text) {
+            violations.push((file.clone(), line));
+        }
+    }
+    assert!(
+        sync_sites > 0,
+        "no sync_all/sync_data calls found under {}: scanning the wrong directory?",
+        src.display()
+    );
+    assert!(
+        violations.is_empty(),
+        "uncounted fsync calls (each must be preceded by count_fsync()):\n{}",
+        violations
+            .iter()
+            .map(|(file, line)| format!("{}:{}", file.display(), line))
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+}
+
+#[test]
+fn fsync_check_reports_only_uncounted_calls() {
+    let uncounted = "fn main() {\n    f.sync_all();\n}\n";
+    assert_eq!(uncounted_sync_violations(uncounted), vec![2]);
+
+    let counted = "fn main() {\n    testkit::count_fsync();\n    f.sync_data();\n}\n";
+    assert!(uncounted_sync_violations(counted).is_empty());
+
+    let commented = "// f.sync_all();\nfn main() {}\n";
+    assert!(uncounted_sync_violations(commented).is_empty());
+
+    let whole_identifier = "fn main() {\n    resync_data();\n    my_sync_all();\n}\n";
+    assert!(uncounted_sync_violations(whole_identifier).is_empty());
 }

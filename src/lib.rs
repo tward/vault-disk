@@ -3,3 +3,5 @@
 //! digest.
 
 #![forbid(unsafe_code)]
+
+pub mod atomic;
