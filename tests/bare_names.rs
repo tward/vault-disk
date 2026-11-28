@@ -1,6 +1,7 @@
 //! Operations on bare relative file names: a path with no directory
 //! component, such as `a.bin`, written, created, removed, appended,
-//! published, linked, and swept in the process's current directory. The
+//! published, linked, locked, and swept in the process's current directory.
+//! The lock test covers PathLock on a bare relative lock name. The
 //! sweep test covers the temp-sibling sweep of a bare name, including the
 //! age rule, the stem prefix rule, and the no-parent paths; the other tests
 //! cover the durable operations plus the remaining file operations on bare
@@ -57,6 +58,18 @@ fn assert_no_temp_leftovers() {
     assert!(
         leftovers.is_empty(),
         "temp files left behind: {leftovers:?}"
+    );
+}
+
+/// Verify that `name` exists as a regular file in this process's working
+/// directory.
+fn assert_regular_file_in_working_dir(name: &str) {
+    let path = std::env::current_dir().unwrap().join(name);
+    let meta = std::fs::symlink_metadata(&path)
+        .unwrap_or_else(|err| panic!("{name} must exist in the working directory: {err}"));
+    assert!(
+        meta.file_type().is_file(),
+        "{name} must be a regular file in the working directory"
     );
 }
 
@@ -206,4 +219,26 @@ fn more_operations_succeed_on_bare_names() {
     assert_eq!(std::fs::read("pub.json").unwrap(), updated);
 
     assert_no_temp_leftovers();
+}
+
+#[test]
+fn path_lock_succeeds_on_bare_lock_names() {
+    if child_role().is_none() {
+        run_in_fresh_dir("path_lock_succeeds_on_bare_lock_names");
+        return;
+    }
+    assert_child_runs_in_the_parent_dir();
+
+    let guard = vault_disk::lock::PathLock::acquire(Path::new("first.lock"))
+        .expect("acquire on a bare relative lock name must succeed");
+    assert_regular_file_in_working_dir("first.lock");
+    drop(guard);
+
+    let second = match vault_disk::lock::PathLock::try_acquire(Path::new("second.lock")) {
+        Err(err) => panic!("try_acquire on a bare relative lock name must not error: {err}"),
+        Ok(None) => panic!("try_acquire on an uncontended bare lock name must return Some"),
+        Ok(Some(guard)) => guard,
+    };
+    assert_regular_file_in_working_dir("second.lock");
+    drop(second);
 }
