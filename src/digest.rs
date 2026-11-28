@@ -46,12 +46,12 @@ impl FromStr for Digest {
     fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
         let bytes = s.as_bytes();
         if bytes.len() != 64 {
-            return Err(DigestParseErr);
+            return Err(DigestParseErr(()));
         }
         let mut out = [0u8; 32];
         for (i, pair) in bytes.chunks_exact(2).enumerate() {
-            out[i] = (hex_value(pair[0]).ok_or(DigestParseErr)? << 4)
-                | hex_value(pair[1]).ok_or(DigestParseErr)?;
+            out[i] = (hex_value(pair[0]).ok_or(DigestParseErr(()))? << 4)
+                | hex_value(pair[1]).ok_or(DigestParseErr(()))?;
         }
         Ok(Digest(out))
     }
@@ -69,7 +69,7 @@ fn hex_value(byte: u8) -> Option<u8> {
 /// lowercase hexadecimal characters.
 #[derive(Debug, thiserror::Error)]
 #[error("invalid digest: expected 64 lowercase hexadecimal characters")]
-pub struct DigestParseErr;
+pub struct DigestParseErr(());
 
 /// Read `path` with a single whole-file read and return the bytes together
 /// with the [`Digest`] of exactly those bytes.
