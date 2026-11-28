@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use vault_disk::lock::PathLock;
 
+const CONFLICT_FILE_ENV: &str = "VAULT_DISK_TEST_CONFLICT_FILE";
 const COUNTER_FILE_ENV: &str = "VAULT_DISK_TEST_COUNTER_FILE";
 const COUNTER_LOCK_ENV: &str = "VAULT_DISK_TEST_COUNTER_LOCK";
 const CREATE_TARGET_ENV: &str = "VAULT_DISK_TEST_CREATE_TARGET";
@@ -450,4 +451,89 @@ fn publisher_child(via_cas: bool) {
         }
         publish_b_next = !publish_b_next;
     }
+}
+
+/// Three contents that all differ, with different lengths and different
+/// fill bytes, so nothing truncated, empty, or mixed can equal any two of
+/// them: the starting content, the other process's content, and the content
+/// the parent tries to publish.
+fn conflict_contents() -> (Vec<u8>, Vec<u8>, Vec<u8>) {
+    (
+        vec![0x31u8; 256 * 1024],
+        vec![0x32u8; 384 * 1024],
+        vec![0x33u8; 512 * 1024],
+    )
+}
+
+/// Proves the compare-and-swap refusal with a second real process as the
+/// writer: the process replaces the file by a plain write, taking no lock,
+/// after the parent read it, and the parent's `publish_if_unchanged` with
+/// its earlier digest must come back a `Conflict`.
+#[test]
+fn publish_after_another_process_writes_conflicts() {
+    let test_name = "publish_after_another_process_writes_conflicts";
+    if let Some(role) = support::child_role() {
+        assert_eq!(role, "writer");
+        conflict_writer_child();
+        return;
+    }
+    let (starting, writer, parent) = conflict_contents();
+    let dir = tempfile::tempdir().expect("create a temp dir");
+    let path = dir.path().join("conflict.bin");
+    std::fs::write(&path, &starting).expect("write the starting content");
+    let (bytes, digest) =
+        vault_disk::read_with_digest(&path).expect("read the starting content with its digest");
+    assert_eq!(bytes, starting, "the read must return the starting content");
+    let mut command = support::child_command(test_name, "writer");
+    command.env(CONFLICT_FILE_ENV, &path);
+    let mut child = support::TestChild::spawn_from(command).expect("spawn the writer");
+    let status = support::wait_for_exit(&mut child, CHILD_EXIT_DEADLINE);
+    let output = child.drained_output();
+    support::assert_child_passed(&status, &output);
+    let (got_path, got_expected, got_found) =
+        match vault_disk::publish_if_unchanged(&path, &digest, &parent) {
+            Err(vault_disk::CasErr::Conflict {
+                path: got_path,
+                expected: got_expected,
+                found: got_found,
+            }) => (got_path, got_expected, got_found),
+            other => panic!("expected CasErr::Conflict, got {other:?}"),
+        };
+    assert_eq!(got_path, path, "the conflict must carry the path as passed");
+    assert_eq!(
+        got_expected, digest,
+        "the conflict must carry the digest presented"
+    );
+    assert_eq!(
+        got_found,
+        Some(vault_disk::Digest::of(&writer)),
+        "the conflict must carry the digest of the other process's content"
+    );
+    let file = std::fs::read(&path).expect("read the file after the conflict");
+    assert_eq!(
+        file,
+        writer,
+        "the file must hold the other process's content in full ({} bytes found)",
+        file.len()
+    );
+    let entries: Vec<String> = std::fs::read_dir(&dir)
+        .expect("read the file's directory")
+        .filter_map(std::result::Result::ok)
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .collect();
+    assert_eq!(
+        entries,
+        vec!["conflict.bin".to_string()],
+        "no temp file may remain once the call has returned: {entries:?}"
+    );
+}
+
+/// Child side of the cross-process conflict: replace the file with the
+/// writer's content by a plain `std::fs::write`, taking no lock and using
+/// no library call, so the digest comparison alone must catch the change.
+fn conflict_writer_child() {
+    let path =
+        PathBuf::from(std::env::var(CONFLICT_FILE_ENV).expect("the file path from the parent"));
+    let writer = conflict_contents().1;
+    std::fs::write(&path, &writer).expect("replace the file with the writer's content");
 }
