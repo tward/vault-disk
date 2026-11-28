@@ -180,11 +180,7 @@ fn create_exclusive_elects_exactly_one_winner() {
         "the file must be the winner's content in full ({} bytes found)",
         file.len()
     );
-    let entries: Vec<String> = std::fs::read_dir(target.parent().expect("target parent"))
-        .expect("read the target directory")
-        .filter_map(std::result::Result::ok)
-        .filter_map(|entry| entry.file_name().into_string().ok())
-        .collect();
+    let entries: Vec<String> = support::dir_entry_names(target.parent().expect("target parent"));
     assert_eq!(
         entries,
         vec!["data.bin".to_string()],
@@ -516,11 +512,7 @@ fn publish_after_another_process_writes_conflicts() {
         "the file must hold the other process's content in full ({} bytes found)",
         file.len()
     );
-    let entries: Vec<String> = std::fs::read_dir(&dir)
-        .expect("read the file's directory")
-        .filter_map(std::result::Result::ok)
-        .filter_map(|entry| entry.file_name().into_string().ok())
-        .collect();
+    let entries: Vec<String> = support::dir_entry_names(dir.path());
     assert_eq!(
         entries,
         vec!["conflict.bin".to_string()],

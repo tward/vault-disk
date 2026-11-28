@@ -10,7 +10,7 @@ mod support;
 use std::io::ErrorKind;
 use std::path::Path;
 
-use support::{assert_child_passed, child_command, child_role};
+use support::{assert_child_passed, child_command, child_role, dir_entry_names};
 
 /// The working directory the child process runs in, set by the parent.
 const BARE_NAMES_DIR_ENV: &str = "VAULT_DISK_TEST_BARE_NAMES_DIR";
@@ -69,10 +69,8 @@ fn durable_operations_succeed_on_bare_names() {
         "removal fsyncs the current dir once"
     );
 
-    let leftovers: Vec<String> = std::fs::read_dir(".")
-        .unwrap()
-        .filter_map(std::result::Result::ok)
-        .filter_map(|entry| entry.file_name().to_str().map(str::to_string))
+    let leftovers: Vec<String> = dir_entry_names(Path::new("."))
+        .into_iter()
         .filter(|name| name.starts_with('.') && name.contains(".tmp."))
         .collect();
     assert!(

@@ -5,6 +5,9 @@
 //! filtered to itself, with a role environment variable telling the child
 //! what to run. The library reads no environment variable; only test code
 //! does.
+//!
+//! The module also holds the strict directory listing the leftover scans
+//! use.
 
 #![allow(dead_code)]
 
@@ -279,4 +282,27 @@ pub fn wait_for_ready_and_open_gate(
         }
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
+}
+
+/// The name of every entry in `dir`, in the order `std::fs::read_dir`
+/// yields them. Panics when the directory cannot be opened for reading,
+/// when an entry cannot be read, or when an entry's name is not UTF-8; it
+/// drops no entry.
+pub fn dir_entry_names(dir: &std::path::Path) -> Vec<String> {
+    let read_dir = std::fs::read_dir(dir)
+        .unwrap_or_else(|err| panic!("cannot open directory {} for reading: {err}", dir.display()));
+    let mut names = Vec::new();
+    for entry in read_dir {
+        let entry = entry.unwrap_or_else(|err| {
+            panic!("cannot read an entry of directory {}: {err}", dir.display())
+        });
+        let name = entry.file_name();
+        names.push(name.into_string().unwrap_or_else(|name| {
+            panic!(
+                "entry name in directory {} is not UTF-8: {name:?}",
+                dir.display()
+            )
+        }));
+    }
+    names
 }
