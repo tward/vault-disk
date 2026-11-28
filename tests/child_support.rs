@@ -167,3 +167,114 @@ fn wait_for_exit_reports_a_deadline_with_the_child_output() {
         "the failure message must carry the child's distinctive line:\n{message}"
     );
 }
+
+/// The child side of the deadline tests: print the distinctive line,
+/// flush stdout, write the signal file whose path arrives in
+/// `LINGER_MARKER_ENV`, then park forever so the child is still running
+/// when the deadline passes.
+fn linger_child(line: &str) -> ! {
+    let printed = std::env::var(LINGER_MARKER_ENV).expect("the marker path environment variable");
+    println!("{line}");
+    use std::io::Write;
+    std::io::stdout()
+        .flush()
+        .expect("flush stdout before the marker appears");
+    std::fs::write(&printed, "marker").expect("write the marker file");
+    loop {
+        std::thread::park();
+    }
+}
+
+/// A line the lingering child prints, so a test can tell that the
+/// `wait_for_marker` deadline message carried the child's output.
+const LINGER_MARKER_LINE: &str = "lingering marker child on purpose (tag 5e0c)";
+
+#[test]
+fn wait_for_marker_reports_a_deadline_with_the_child_output() {
+    let test_name = "wait_for_marker_reports_a_deadline_with_the_child_output";
+    if let Some(role) = support::child_role() {
+        assert_eq!(role, "linger");
+        linger_child(LINGER_MARKER_LINE);
+    }
+    let dir = tempfile::tempdir().expect("create a temp dir");
+    let printed = dir.path().join("printed");
+    let marker = dir.path().join("marker");
+    let mut command = support::child_command(test_name, "linger");
+    command.env(LINGER_MARKER_ENV, &printed);
+    let mut child = support::TestChild::spawn_from(command).expect("spawn the lingering child");
+    support::wait_for_marker(&mut child, &printed);
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        support::wait_for_marker_within(&mut child, &marker, std::time::Duration::from_millis(100));
+    }));
+    let message = panic_message(result);
+    assert!(
+        message.contains("marker did not appear within"),
+        "the failure must name the deadline:\n{message}"
+    );
+    assert!(
+        message.contains(LINGER_MARKER_LINE),
+        "the failure message must carry the child's distinctive line:\n{message}"
+    );
+}
+
+/// A line the first lingering gate child prints, so a test can tell that
+/// the gate deadline message carried the child's output.
+const LINGER_GATE_A_LINE: &str = "lingering gate child a on purpose (tag 8d2a)";
+
+/// A line the second lingering gate child prints, so a test can tell that
+/// the gate deadline message carried the child's output.
+const LINGER_GATE_B_LINE: &str = "lingering gate child b on purpose (tag 1c7f)";
+
+#[test]
+fn wait_for_ready_and_open_gate_reports_a_deadline_with_every_child_output() {
+    let test_name = "wait_for_ready_and_open_gate_reports_a_deadline_with_every_child_output";
+    if let Some(role) = support::child_role() {
+        let line = match role.as_str() {
+            "linger-a" => LINGER_GATE_A_LINE,
+            "linger-b" => LINGER_GATE_B_LINE,
+            other => panic!("unexpected child role: {other}"),
+        };
+        linger_child(line);
+    }
+    let dir = tempfile::tempdir().expect("create a temp dir");
+    let printed_a = dir.path().join("printed-a");
+    let printed_b = dir.path().join("printed-b");
+    let ready_a = dir.path().join("ready-a");
+    let ready_b = dir.path().join("ready-b");
+    let go = dir.path().join("go");
+    let mut command_a = support::child_command(test_name, "linger-a");
+    command_a.env(LINGER_MARKER_ENV, &printed_a);
+    let mut command_b = support::child_command(test_name, "linger-b");
+    command_b.env(LINGER_MARKER_ENV, &printed_b);
+    let mut children = vec![
+        support::TestChild::spawn_from(command_a).expect("spawn the first lingering child"),
+        support::TestChild::spawn_from(command_b).expect("spawn the second lingering child"),
+    ];
+    support::wait_for_marker(&mut children[0], &printed_a);
+    support::wait_for_marker(&mut children[1], &printed_b);
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        support::wait_for_ready_and_open_gate_within(
+            &[&ready_a, &ready_b],
+            &go,
+            &mut children,
+            std::time::Duration::from_millis(100),
+        );
+    }));
+    let message = panic_message(result);
+    assert!(
+        message.contains("not every ready file appeared within"),
+        "the failure must name the deadline:\n{message}"
+    );
+    assert!(
+        message.contains(LINGER_GATE_A_LINE),
+        "the failure message must carry the first child's distinctive line:\n{message}"
+    );
+    assert!(
+        message.contains(LINGER_GATE_B_LINE),
+        "the failure message must carry the second child's distinctive line:\n{message}"
+    );
+    assert!(
+        !go.exists(),
+        "the gate must not open for lingering children"
+    );
+}

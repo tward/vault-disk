@@ -149,12 +149,34 @@ fn drain_into(
 /// Wait until `marker` exists. The marker is checked once more if the
 /// child is seen to have exited, and the function returns normally if it
 /// exists by then; otherwise it fails with the child's complete output,
-/// taken after the output drains finish. Kills the child and fails if the
-/// deadline passes. The deadline is a heuristic that only bounds a run
-/// that would otherwise hang.
+/// taken after the output drains finish. When the deadline passes, the
+/// child is killed and the helper fails with a message that carries the
+/// child's complete output, taken after the reap and after the output
+/// drains finish. The only path that reads no output is a failed
+/// reap, where the child could not be reaped. The bound is 30 seconds,
+/// and the deadline is a heuristic that only bounds a run that would
+/// otherwise hang.
 pub fn wait_for_marker(child: &mut TestChild, marker: &std::path::Path) {
+    wait_for_marker_within(child, marker, std::time::Duration::from_secs(30));
+}
+
+/// The deadline-taking form of [`wait_for_marker`], where the caller
+/// supplies `deadline` instead of the fixed 30-second bound. The marker
+/// is checked once more if the child is seen to have exited, and the
+/// function returns normally if it exists by then; otherwise it fails
+/// with the child's complete output, taken after the output drains
+/// finish. When the deadline passes, the child is killed and the helper
+/// fails with a message that carries the child's complete output, taken
+/// after the reap and after the output drains finish. The only path that
+/// reads no output is a failed reap, where the child could not be
+/// reaped. The deadline is a heuristic that only bounds a run that would
+/// otherwise hang.
+pub fn wait_for_marker_within(
+    child: &mut TestChild,
+    marker: &std::path::Path,
+    deadline: std::time::Duration,
+) {
     let start = std::time::Instant::now();
-    let deadline = std::time::Duration::from_secs(30);
     loop {
         if marker.exists() {
             return;
@@ -172,8 +194,15 @@ pub fn wait_for_marker(child: &mut TestChild, marker: &std::path::Path) {
         }
         if start.elapsed() >= deadline {
             let _ = child.child.kill();
-            let _ = child.child.wait();
-            panic!("marker did not appear within {deadline:?}");
+            match child.child.wait() {
+                Ok(_) => {
+                    let output = child.drained_output();
+                    panic!("marker did not appear within {deadline:?}\noutput:\n{output}");
+                }
+                Err(source) => panic!(
+                    "marker did not appear within {deadline:?}; failed to reap the child: {source}"
+                ),
+            }
         }
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
@@ -281,15 +310,42 @@ pub fn pass_gate(ready: &std::path::Path, go: &std::path::Path) {
 /// The ready files are checked once more if a child is seen to have
 /// exited, and the gate is opened if every ready file exists by then;
 /// otherwise it fails with that child's complete output, taken after the
-/// output drains finish. Kills every still-running child and fails if the
-/// deadline passes. The deadline is a heuristic that only bounds a run
-/// that would otherwise hang.
+/// output drains finish. When the deadline passes, every child is killed
+/// and the helper fails with a message that carries the complete output
+/// of every child it killed, taken after the reap and after the output
+/// drains finish. The only path that reads no output is a failed
+/// reap: if any child cannot be reaped, the message names each failed
+/// reap and no child's output is read. The bound is 30 seconds, and the
+/// deadline is a heuristic that only bounds a run that would otherwise
+/// hang.
 pub fn wait_for_ready_and_open_gate(
     ready: &[&std::path::Path],
     go: &std::path::Path,
     children: &mut [TestChild],
 ) {
-    let deadline = std::time::Duration::from_secs(30);
+    wait_for_ready_and_open_gate_within(ready, go, children, std::time::Duration::from_secs(30));
+}
+
+/// The deadline-taking form of [`wait_for_ready_and_open_gate`], where
+/// the caller supplies `deadline` instead of the fixed 30-second bound.
+/// Wait until every ready file in `ready` exists, then create the go file
+/// so the children's calls overlap instead of running one after another.
+/// The ready files are checked once more if a child is seen to have
+/// exited, and the gate is opened if every ready file exists by then;
+/// otherwise it fails with that child's complete output, taken after the
+/// output drains finish. When the deadline passes, every child is killed
+/// and the helper fails with a message that carries the complete output
+/// of every child it killed, taken after the reap and after the output
+/// drains finish. The only path that reads no output is a failed reap:
+/// if any child cannot be reaped, the message names each failed reap and
+/// no child's output is read. The deadline is a heuristic that only
+/// bounds a run that would otherwise hang.
+pub fn wait_for_ready_and_open_gate_within(
+    ready: &[&std::path::Path],
+    go: &std::path::Path,
+    children: &mut [TestChild],
+    deadline: std::time::Duration,
+) {
     let start = std::time::Instant::now();
     loop {
         if ready.iter().all(|path| path.exists()) {
@@ -309,11 +365,25 @@ pub fn wait_for_ready_and_open_gate(
             }
         }
         if start.elapsed() >= deadline {
-            for child in children.iter_mut() {
+            let mut failed_reaps = Vec::new();
+            for (index, child) in children.iter_mut().enumerate() {
                 let _ = child.child.kill();
-                let _ = child.child.wait();
+                if let Err(source) = child.child.wait() {
+                    failed_reaps.push((index, source));
+                }
             }
-            panic!("not every ready file appeared within {deadline:?}");
+            let mut message = format!("not every ready file appeared within {deadline:?}");
+            if failed_reaps.is_empty() {
+                for (index, child) in children.iter_mut().enumerate() {
+                    let output = child.drained_output();
+                    message.push_str(&format!("\nchild {index} output:\n{output}"));
+                }
+            } else {
+                for (index, source) in &failed_reaps {
+                    message.push_str(&format!("; failed to reap child {index}: {source}"));
+                }
+            }
+            panic!("{message}");
         }
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
