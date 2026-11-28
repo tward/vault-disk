@@ -134,6 +134,27 @@ mod tests {
     }
 
     #[test]
+    fn parse_rejects_sixty_four_byte_inputs_that_fail_the_hex_check() {
+        let non_ascii = "é".repeat(32);
+        assert_eq!(non_ascii.len(), 64);
+        assert!(Digest::from_str(&non_ascii).is_err());
+
+        let mut spaced = ABC_DIGEST.to_string();
+        spaced.replace_range(10..11, " ");
+        assert_eq!(spaced.len(), 64);
+        assert!(Digest::from_str(&spaced).is_err());
+
+        assert!(Digest::from_str(&format!(" {ABC_DIGEST}")).is_err());
+        assert!(Digest::from_str(&format!("{ABC_DIGEST} ")).is_err());
+
+        let hex_prefixed = format!("0x{}", &ABC_DIGEST[..62]);
+        assert_eq!(hex_prefixed.len(), 64);
+        assert!(Digest::from_str(&hex_prefixed).is_err());
+
+        assert!(Digest::from_str(&format!("0x{ABC_DIGEST}")).is_err());
+    }
+
+    #[test]
     fn parse_error_implements_std_error_with_nonempty_message() {
         let err = Digest::from_str("not a digest").unwrap_err();
         let error: Box<dyn std::error::Error> = Box::new(err);

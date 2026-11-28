@@ -190,6 +190,33 @@ mod tests {
     }
 
     #[test]
+    fn acquire_creates_missing_parent_directories() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("missing/nested/test.lock");
+        assert!(!path.parent().unwrap().exists());
+
+        let _lock = PathLock::acquire(&path).unwrap();
+
+        assert!(path.exists());
+    }
+
+    #[test]
+    fn debug_output_names_path_lock_and_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("test.lock");
+        let lock = PathLock::acquire(&path).unwrap();
+
+        let formatted = format!("{lock:?}");
+        assert!(formatted.contains("PathLock"), "{formatted}");
+        assert!(formatted.contains("test.lock"), "{formatted}");
+    }
+
+    #[test]
+    fn lock_timeout_is_thirty_seconds() {
+        assert_eq!(LOCK_TIMEOUT, Duration::from_secs(30));
+    }
+
+    #[test]
     fn error_messages_use_exact_wording() {
         let path = PathBuf::from("/tmp/example/test.lock");
 

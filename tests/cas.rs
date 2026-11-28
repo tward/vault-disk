@@ -233,19 +233,21 @@ fn publish_carries_over_permission_bits() {
     use std::os::unix::fs::PermissionsExt;
 
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("mode.bin");
-    std::fs::write(&path, b"old content").unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
-    let expected = Digest::of(b"old content");
+    for mode in [0o600u32, 0o750u32] {
+        let path = dir.path().join(format!("mode_{mode:o}.bin"));
+        std::fs::write(&path, b"old content").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+        let expected = Digest::of(b"old content");
 
-    publish_if_unchanged(&path, &expected, b"new content").unwrap();
+        publish_if_unchanged(&path, &expected, b"new content").unwrap();
 
-    assert_eq!(
-        std::fs::metadata(&path).unwrap().permissions().mode() & 0o7777,
-        0o600,
-        "publish must carry the permission bits over"
-    );
-    assert_eq!(std::fs::read(&path).unwrap(), b"new content");
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o7777,
+            mode,
+            "publish must carry the permission bits over"
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), b"new content");
+    }
 }
 
 #[cfg(unix)]
@@ -350,7 +352,12 @@ fn remove_through_symlink_removes_link_and_keeps_target() {
 
     remove_if_unchanged(&link, &Digest::of(b"target content")).unwrap();
 
-    assert!(!link.exists(), "the link must be removed");
+    let err = std::fs::symlink_metadata(&link).unwrap_err();
+    assert_eq!(
+        err.kind(),
+        std::io::ErrorKind::NotFound,
+        "the link must be removed, not left dangling"
+    );
     assert!(target.exists(), "the target must remain");
     assert_eq!(std::fs::read(&target).unwrap(), b"target content");
 }
