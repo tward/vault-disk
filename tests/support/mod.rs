@@ -117,6 +117,19 @@ impl Drop for TestChild {
     }
 }
 
+/// Fail if the child has already exited. `who` names the child in the
+/// failure message, which carries the child's complete output.
+pub fn fail_if_exited(child: &mut TestChild, who: &str) {
+    match child.child.try_wait() {
+        Ok(Some(status)) => {
+            let output = child.drained_output();
+            panic!("{who} exited early with {status}\noutput:\n{output}");
+        }
+        Ok(None) => {}
+        Err(source) => panic!("failed to poll the child: {source}"),
+    }
+}
+
 fn drain_into(
     pipe: impl std::io::Read + Send + 'static,
     output: &std::sync::Arc<std::sync::Mutex<Vec<u8>>>,

@@ -323,7 +323,7 @@ fn run_reader_test(test_name: &str) {
         .env(PUBLISH_READY_ENV, &ready);
     let mut child = support::TestChild::spawn_from(command).expect("spawn the publisher");
     support::wait_for_marker(&mut child, &ready);
-    observe_switches(&path, &a, &b);
+    observe_switches(&mut child, &path, &a, &b);
     std::fs::write(&stop, "stop").expect("create the stop file");
     let status = support::wait_for_exit(&mut child, CHILD_EXIT_DEADLINE);
     let output = child.drained_output();
@@ -332,8 +332,9 @@ fn run_reader_test(test_name: &str) {
 
 /// Read `path` in a loop until the content has switched sides
 /// `SWITCHES_TO_OBSERVE` times. Every read must succeed and equal one of
-/// the two contents exactly.
-fn observe_switches(path: &Path, a: &[u8], b: &[u8]) {
+/// the two contents exactly. Each iteration also fails at once, with the
+/// child's complete output, if the child has already exited.
+fn observe_switches(child: &mut support::TestChild, path: &Path, a: &[u8], b: &[u8]) {
     // The deadline only bounds a run that would otherwise hang.
     let deadline = Duration::from_secs(30);
     let start = std::time::Instant::now();
@@ -357,12 +358,56 @@ fn observe_switches(path: &Path, a: &[u8], b: &[u8]) {
         if switches >= SWITCHES_TO_OBSERVE {
             return;
         }
+        support::fail_if_exited(child, "the publisher");
         if start.elapsed() >= deadline {
             panic!(
                 "observed {switches} content switches within {deadline:?}; needed {SWITCHES_TO_OBSERVE}"
             );
         }
     }
+}
+
+/// A line the early-exit publisher prints, so a test can tell that the
+/// failure message carried the child's output.
+const EARLY_EXIT_LINE: &str = "publisher leaving early on purpose (marker 4c1e)";
+
+#[test]
+fn reader_fails_at_once_when_the_publisher_exits_early() {
+    let test_name = "reader_fails_at_once_when_the_publisher_exits_early";
+    if let Some(role) = support::child_role() {
+        assert_eq!(role, "publisher");
+        early_exit_publisher_child();
+        return;
+    }
+    let result = std::panic::catch_unwind(|| run_reader_test(test_name));
+    let payload = match result {
+        Err(payload) => payload,
+        Ok(()) => panic!("the reader routine returned normally against an early-exiting publisher"),
+    };
+    let message = if let Some(message) = payload.downcast_ref::<String>() {
+        message.clone()
+    } else if let Some(message) = payload.downcast_ref::<&str>() {
+        (*message).to_string()
+    } else {
+        panic!("the panic payload is neither a String nor a &str");
+    };
+    assert!(
+        message.contains(EARLY_EXIT_LINE),
+        "the failure message must carry the child's distinctive line:\n{message}"
+    );
+    assert!(
+        !message.contains("content switches"),
+        "the failure came from the switch-count deadline, not the early exit:\n{message}"
+    );
+}
+
+/// Child side of the early-exit test: announce ready, print the distinctive
+/// line, and exit without publishing anything.
+fn early_exit_publisher_child() {
+    let ready =
+        PathBuf::from(std::env::var(PUBLISH_READY_ENV).expect("the ready file from the parent"));
+    std::fs::write(&ready, "ready").expect("write the ready file");
+    println!("{EARLY_EXIT_LINE}");
 }
 
 /// Child side: publish the two contents in a loop, alternating, until the
