@@ -221,6 +221,33 @@ fn publish_missing_file_conflicts_and_creates_nothing() {
 }
 
 #[test]
+fn publish_missing_file_conflicts_with_zero_fsyncs() {
+    if child_role().is_none() {
+        run_isolated(
+            "publish_missing_file_conflicts_with_zero_fsyncs",
+            "publish-missing-count",
+        );
+        return;
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("absent.bin");
+    let expected = Digest::of(b"whatever");
+
+    let before = testkit::fsync_count();
+    let err = publish_if_unchanged(&path, &expected, b"new content").unwrap_err();
+    let after = testkit::fsync_count();
+
+    expect_conflict(err, &path, expected, None);
+    assert_eq!(
+        after, before,
+        "a publish onto a missing file issues no fsync"
+    );
+    let entries = dir_entry_names(dir.path());
+    assert!(entries.is_empty(), "directory must stay empty: {entries:?}");
+}
+
+#[test]
 fn publish_missing_parent_directory_conflicts_without_creating_it() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("no/such/dir/file.bin");
@@ -351,6 +378,36 @@ fn remove_stale_digest_conflicts_and_leaves_file() {
 
     expect_conflict(err, &path, stale, Some(Digest::of(b"actual content")));
     assert_eq!(std::fs::read(&path).unwrap(), b"actual content");
+}
+
+#[test]
+fn remove_stale_digest_conflicts_with_zero_fsyncs() {
+    if child_role().is_none() {
+        run_isolated(
+            "remove_stale_digest_conflicts_with_zero_fsyncs",
+            "remove-conflict-count",
+        );
+        return;
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("file.bin");
+    std::fs::write(&path, b"actual content").unwrap();
+    let stale = Digest::of(b"something else");
+
+    let before = testkit::fsync_count();
+    let err = remove_if_unchanged(&path, &stale).unwrap_err();
+    let after = testkit::fsync_count();
+
+    expect_conflict(err, &path, stale, Some(Digest::of(b"actual content")));
+    assert_eq!(after, before, "a conflicting remove issues no fsync");
+    assert_eq!(std::fs::read(&path).unwrap(), b"actual content");
+    let entries = dir_entry_names(dir.path());
+    assert_eq!(
+        entries,
+        vec!["file.bin".to_string()],
+        "directory must hold the file and nothing else: {entries:?}"
+    );
 }
 
 #[test]
