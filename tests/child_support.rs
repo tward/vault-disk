@@ -91,3 +91,79 @@ fn wait_for_ready_and_open_gate_reports_an_early_exit_with_the_child_output() {
         "the gate must not open for an early-exiting child"
     );
 }
+
+/// A line the early-exiting child prints, so a test can tell that the
+/// `kill_and_reap` failure message carried the child's output.
+#[cfg(unix)]
+const KILL_REAP_EXIT_LINE: &str = "kill-and-reap child leaving early on purpose (tag 4c8e)";
+
+#[test]
+#[cfg(unix)]
+fn kill_and_reap_reports_a_non_signal_exit_with_the_child_output() {
+    let test_name = "kill_and_reap_reports_a_non_signal_exit_with_the_child_output";
+    if let Some(role) = support::child_role() {
+        assert_eq!(role, "early-exit");
+        println!("{KILL_REAP_EXIT_LINE}");
+        return;
+    }
+    let mut child = support::TestChild::spawn_from(support::child_command(test_name, "early-exit"))
+        .expect("spawn the early-exiting child");
+    support::wait_for_exit(&mut child, std::time::Duration::from_secs(60));
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        support::kill_and_reap(&mut child);
+    }));
+    let message = panic_message(result);
+    assert!(
+        message.contains("did not die from a signal"),
+        "the failure must name the non-signal exit:\n{message}"
+    );
+    assert!(
+        message.contains(KILL_REAP_EXIT_LINE),
+        "the failure message must carry the child's distinctive line:\n{message}"
+    );
+}
+
+/// A line the lingering child prints, so a test can tell that the
+/// `wait_for_exit` deadline message carried the child's output.
+const LINGER_LINE: &str = "lingering child on purpose (tag b41f)";
+
+/// Environment variable that names the marker path the lingering child
+/// creates once its line has been printed and flushed.
+const LINGER_MARKER_ENV: &str = "VAULT_DISK_TEST_CHILD_SUPPORT_MARKER";
+
+#[test]
+fn wait_for_exit_reports_a_deadline_with_the_child_output() {
+    let test_name = "wait_for_exit_reports_a_deadline_with_the_child_output";
+    if let Some(role) = support::child_role() {
+        assert_eq!(role, "linger");
+        let marker =
+            std::env::var(LINGER_MARKER_ENV).expect("the marker path environment variable");
+        println!("{LINGER_LINE}");
+        use std::io::Write;
+        std::io::stdout()
+            .flush()
+            .expect("flush stdout before the marker appears");
+        std::fs::write(&marker, "marker").expect("write the marker file");
+        loop {
+            std::thread::park();
+        }
+    }
+    let dir = tempfile::tempdir().expect("create a temp dir");
+    let marker = dir.path().join("marker");
+    let mut command = support::child_command(test_name, "linger");
+    command.env(LINGER_MARKER_ENV, &marker);
+    let mut child = support::TestChild::spawn_from(command).expect("spawn the lingering child");
+    support::wait_for_marker(&mut child, &marker);
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        support::wait_for_exit(&mut child, std::time::Duration::from_millis(100));
+    }));
+    let message = panic_message(result);
+    assert!(
+        message.contains("did not exit within"),
+        "the failure must name the deadline:\n{message}"
+    );
+    assert!(
+        message.contains(LINGER_LINE),
+        "the failure message must carry the child's distinctive line:\n{message}"
+    );
+}

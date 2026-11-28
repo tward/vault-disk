@@ -91,12 +91,6 @@ impl TestChild {
         })
     }
 
-    /// Everything the child has printed so far.
-    pub fn output_so_far(&self) -> String {
-        let guard = self.output.lock().expect("output mutex poisoned");
-        String::from_utf8_lossy(&guard).into_owned()
-    }
-
     /// The child's complete output. Joins the drain threads first, so call
     /// it only after the child has exited; while the child still runs its
     /// pipes stay open and the join would block.
@@ -186,20 +180,46 @@ pub fn wait_for_marker(child: &mut TestChild, marker: &std::path::Path) {
 }
 
 /// Kill the child, reap it, and assert that it was terminated by signal 9.
+/// On every failure path the panic message carries the child's complete
+/// output, taken after the child is reaped and the output drains finish.
+/// The only path that reads no output is a failed reap, where the child
+/// could not be reaped.
 #[cfg(unix)]
 pub fn kill_and_reap(child: &mut TestChild) {
     use std::os::unix::process::ExitStatusExt;
-    child.child.kill().expect("failed to kill the child");
-    let status = child.child.wait().expect("failed to reap the child");
-    let signal = status
-        .signal()
-        .expect("the child did not die from a signal");
-    assert_eq!(signal, 9, "the child was terminated by signal {signal}");
+    let kill = child.child.kill();
+    let status = match child.child.wait() {
+        Ok(status) => status,
+        Err(source) => match &kill {
+            Err(kill_error) => {
+                panic!("failed to reap the child: {source}; failed to kill the child: {kill_error}")
+            }
+            Ok(()) => panic!("failed to reap the child: {source}"),
+        },
+    };
+    if let Err(source) = &kill {
+        let output = child.drained_output();
+        panic!("failed to kill the child: {source}\noutput:\n{output}");
+    }
+    let signal = match status.signal() {
+        Some(signal) => signal,
+        None => {
+            let output = child.drained_output();
+            panic!("the child did not die from a signal: {status}\noutput:\n{output}");
+        }
+    };
+    if signal != 9 {
+        let output = child.drained_output();
+        panic!("the child was terminated by signal {signal}\noutput:\n{output}");
+    }
 }
 
-/// Poll until the child has exited and return its exit status. Kills the
-/// child and fails if the deadline passes; the deadline is a heuristic that
-/// only bounds a run that would otherwise hang.
+/// Poll until the child has exited and return its exit status. If the
+/// deadline passes, kills the child and fails; the failure message carries
+/// the child's complete output, taken after the child is reaped and the
+/// output drains finish. The only path that reads no output is a failed
+/// reap, where the child could not be reaped. The deadline is a heuristic
+/// that only bounds a run that would otherwise hang.
 pub fn wait_for_exit(
     child: &mut TestChild,
     deadline: std::time::Duration,
@@ -213,11 +233,15 @@ pub fn wait_for_exit(
         }
         if start.elapsed() >= deadline {
             let _ = child.child.kill();
-            let _ = child.child.wait();
-            panic!(
-                "child did not exit within {deadline:?}\noutput:\n{}",
-                child.output_so_far()
-            );
+            match child.child.wait() {
+                Ok(_) => {
+                    let output = child.drained_output();
+                    panic!("child did not exit within {deadline:?}\noutput:\n{output}");
+                }
+                Err(source) => panic!(
+                    "child did not exit within {deadline:?}; failed to reap the child: {source}"
+                ),
+            }
         }
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
