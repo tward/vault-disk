@@ -1,6 +1,6 @@
 //! Whole-file publish, append, and sync primitives.
 //!
-//! Two classes cover every whole-file write in this crate:
+//! This module's whole-file writers fall into two classes:
 //!
 //! - durable writes, headed by [`write_temp_then_rename`] and its siblings,
 //!   fsync the temp file before the rename and the parent directory after
@@ -12,12 +12,21 @@
 //! outside the whole-file classes: one `write()` per record, no fsync on the
 //! record itself.
 //!
-//! A whole-file write goes to a temp file named
+//! A whole-file write in this module goes to a temp file named
 //! `.<file name>.tmp.<pid>.<nonce>` in the destination's directory, then a
 //! rename puts it at the destination: a reader sees the old file or the new
-//! one, never a partial one. Every fsync in the crate lives in this module
-//! and is counted through `testkit`; `tests/invariants.rs` checks that
-//! each sync call is counted.
+//! one, never a partial one.
+//! [`publish_if_unchanged`](crate::publish_if_unchanged) also publishes
+//! through a temp file and a rename, and documents its own fsyncs.
+//!
+//! Two other whole-file writers publish differently.
+//! [`create_exclusive`](crate::create_exclusive) writes a temp file of the
+//! same name shape and publishes it by hard link, not by rename.
+//! [`link_executable_atomically`], on its hard-link path, writes no data
+//! and fsyncs only the parent directory and no temp file.
+//!
+//! Every fsync in the crate lives in this module and is counted through
+//! `testkit`; `tests/invariants.rs` checks that each sync call is counted.
 
 use std::fs::{File, OpenOptions};
 use std::io::{self, BufWriter, Write};
@@ -30,8 +39,8 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 
 /// The error type of this module's operations. `Io` carries the path the
 /// failing step was working on (which can be the destination, its temp file,
-/// or the parent directory) and the underlying I/O error. `Json` wraps a
-/// serialization failure from the JSON writers.
+/// the link source, or the parent directory) and the underlying I/O error.
+/// `Json` wraps a serialization failure from the JSON writers.
 #[derive(Debug, thiserror::Error)]
 pub enum AtomicErr {
     #[error("cannot access {path}: {source}")]

@@ -8,7 +8,11 @@
 //! It owns only the lock-and-poll dance: open an advisory lock, `try_lock`
 //! it, and either win (the caller produces and stores the result, then drops
 //! the guard) or lose (poll briefly for the winner's result, then fall back
-//! to producing locally without storing). The freshness check, the
+//! to producing locally without storing). A third outcome is unavailable
+//! coordination: the lock file could not be opened, or the lock call failed
+//! with an error other than contention, and then the caller produces locally
+//! without storing, as in [`Coordination::Unavailable`] and
+//! [`Coalesced::ProduceLocal`]. The freshness check, the
 //! production, and the storage belong to the caller, which differ too much
 //! across call sites to share; only the election is common, so only the
 //! election lives here. This module never reads or writes the shared result

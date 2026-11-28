@@ -63,8 +63,11 @@ fn io_error(path: &Path, source: io::Error) -> CasErr {
 /// beside the resolved file and fsyncs that temp file before comparing (the
 /// first fsync). The file is then read and compared exactly once against
 /// `expected`; on a mismatch the call returns [`CasErr::Conflict`], having
-/// issued one fsync and removed its temp file on return. On a match the temp
-/// file is renamed over the file, after which the parent directory is
+/// issued one fsync and removed its temp file on return. If the file
+/// disappears after the temp file is written, the read of it fails and the
+/// call returns [`CasErr::Conflict`] with `found` set to `None`, having
+/// issued one fsync and removed its temp file on return. On a match the
+/// temp file is renamed over the file, after which the parent directory is
 /// fsynced. A successful call issues exactly two fsyncs, and a call that
 /// returns with success or any error leaves no temp file.
 ///
