@@ -7,6 +7,8 @@
 //! 3. the library alone, built without dev-dependencies, compiles and lints
 //!    clean.
 
+mod support;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -179,11 +181,8 @@ fn uncounted_sync_violations(source: &str) -> Vec<usize> {
 }
 
 fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.filter_map(std::result::Result::ok) {
-        let path = entry.path();
+    for name in support::dir_entry_names(dir) {
+        let path = dir.join(name);
         if path.is_dir() {
             collect_rs_files(&path, out);
         } else if path.extension().is_some_and(|ext| ext == "rs") {

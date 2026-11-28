@@ -26,11 +26,7 @@ fn read_all(path: &Path) -> Vec<u8> {
 
 /// All the entries in the destination's directory, by name.
 fn dest_dir_entries(dest: &Path) -> Vec<String> {
-    std::fs::read_dir(dest.parent().expect("destination parent"))
-        .expect("read the destination directory")
-        .filter_map(std::result::Result::ok)
-        .filter_map(|entry| entry.file_name().into_string().ok())
-        .collect()
+    support::dir_entry_names(dest.parent().expect("destination parent"))
 }
 
 /// Assert that the destination's directory holds exactly one entry besides

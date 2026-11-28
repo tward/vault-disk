@@ -4,7 +4,7 @@ mod support;
 
 use std::path::Path;
 
-use support::{child_role, run_isolated};
+use support::{child_role, dir_entry_names, run_isolated};
 use vault_disk::atomic::{AtomicErr, testkit};
 use vault_disk::{CasErr, Digest, publish_if_unchanged, read_with_digest, remove_if_unchanged};
 
@@ -12,10 +12,8 @@ use vault_disk::{CasErr, Digest, publish_if_unchanged, read_with_digest, remove_
 /// name starting with `.<file_name>.tmp.`.
 fn assert_no_temp_file(dir: &Path, file_name: &str) {
     let prefix = format!(".{file_name}.tmp.");
-    let leftovers: Vec<String> = std::fs::read_dir(dir)
-        .unwrap()
-        .filter_map(std::result::Result::ok)
-        .filter_map(|entry| entry.file_name().to_str().map(str::to_string))
+    let leftovers: Vec<String> = dir_entry_names(dir)
+        .into_iter()
         .filter(|name| name.starts_with(&prefix))
         .collect();
     assert!(
@@ -208,11 +206,7 @@ fn publish_missing_file_conflicts_and_creates_nothing() {
     let message = err.to_string();
     expect_conflict(err, &path, expected, None);
 
-    let entries: Vec<String> = std::fs::read_dir(dir.path())
-        .unwrap()
-        .filter_map(std::result::Result::ok)
-        .filter_map(|entry| entry.file_name().to_str().map(str::to_string))
-        .collect();
+    let entries: Vec<String> = dir_entry_names(dir.path());
     assert!(entries.is_empty(), "directory must stay empty: {entries:?}");
     let path_str = path.to_str().unwrap();
     let expected_hex = expected.to_string();

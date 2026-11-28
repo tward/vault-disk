@@ -6,7 +6,7 @@ mod support;
 use std::io::ErrorKind;
 use std::path::Path;
 
-use support::{child_role, run_isolated};
+use support::{child_role, dir_entry_names, run_isolated};
 use vault_disk::atomic::{AtomicErr, testkit};
 use vault_disk::{CreateErr, Digest, create_exclusive};
 
@@ -14,10 +14,8 @@ use vault_disk::{CreateErr, Digest, create_exclusive};
 /// name starting with `.<file_name>.tmp.`.
 fn assert_no_temp_file(dir: &Path, file_name: &str) {
     let prefix = format!(".{file_name}.tmp.");
-    let leftovers: Vec<String> = std::fs::read_dir(dir)
-        .unwrap()
-        .filter_map(std::result::Result::ok)
-        .filter_map(|entry| entry.file_name().to_str().map(str::to_string))
+    let leftovers: Vec<String> = dir_entry_names(dir)
+        .into_iter()
         .filter(|name| name.starts_with(&prefix))
         .collect();
     assert!(

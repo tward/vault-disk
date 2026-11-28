@@ -525,6 +525,29 @@ mod tests {
     use serde_json::json;
     use tempfile::tempdir;
 
+    /// The name of every entry in `dir`. Panics when the directory cannot
+    /// be opened, when an entry cannot be read, or when a name is not
+    /// UTF-8; it drops no entry.
+    fn entry_names(dir: &Path) -> Vec<String> {
+        let read_dir = std::fs::read_dir(dir).unwrap_or_else(|err| {
+            panic!("cannot open directory {} for reading: {err}", dir.display())
+        });
+        let mut names = Vec::new();
+        for entry in read_dir {
+            let entry = entry.unwrap_or_else(|err| {
+                panic!("cannot read an entry of directory {}: {err}", dir.display())
+            });
+            let name = entry.file_name();
+            names.push(name.into_string().unwrap_or_else(|name| {
+                panic!(
+                    "entry name in directory {} is not UTF-8: {name:?}",
+                    dir.display()
+                )
+            }));
+        }
+        names
+    }
+
     #[test]
     fn temp_rename_writes_pretty_json_with_trailing_newline() {
         let dir = tempdir().unwrap();
@@ -597,15 +620,9 @@ mod tests {
         link_executable_atomically(&source, &destination).unwrap();
         link_executable_atomically(&source, &destination).unwrap();
 
-        let temp_count = std::fs::read_dir(destination.parent().unwrap())
-            .unwrap()
-            .filter_map(std::result::Result::ok)
-            .filter(|entry| {
-                entry
-                    .file_name()
-                    .to_str()
-                    .is_some_and(|name| name.starts_with(".tool.tmp."))
-            })
+        let temp_count = entry_names(destination.parent().unwrap())
+            .iter()
+            .filter(|name| name.starts_with(".tool.tmp."))
             .count();
         assert_eq!(temp_count, 0);
         assert_eq!(std::fs::read(destination).unwrap(), b"stable build");
@@ -664,15 +681,10 @@ mod tests {
 
         let _ = write_temp_then_rename_cache(&path, &Broken).unwrap_err();
 
-        let leftovers: Vec<_> = std::fs::read_dir(dir.path())
-            .unwrap()
-            .filter_map(std::result::Result::ok)
-            .filter(|entry| {
-                entry
-                    .file_name()
-                    .to_str()
-                    .is_some_and(|name| name.starts_with(".file.json.tmp."))
-            })
+        let names = entry_names(dir.path());
+        let leftovers: Vec<String> = names
+            .into_iter()
+            .filter(|name| name.starts_with(".file.json.tmp."))
             .collect();
         assert!(leftovers.is_empty());
     }
