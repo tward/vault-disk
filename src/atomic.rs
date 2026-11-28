@@ -23,10 +23,12 @@
 //! One other whole-file writer publishes differently.
 //! [`create_exclusive`](crate::create_exclusive) writes a temp file of the
 //! same name shape and publishes it by hard link, not by rename.
-//! [`link_executable_atomically`] publishes by the same temp-name rename
-//! as the rest of the module: on its hard-link path the temp name is a
-//! hard link to the source, so it fsyncs only the parent directory and no
-//! temp file.
+//!
+//! [`link_executable_atomically`] publishes by renaming a temp name, like
+//! the rest of the module. On its hard-link path the temp name is a hard
+//! link to the source, so it fsyncs only the parent directory. On its
+//! copy fallback it writes the source's bytes to a mode-0755 temp file,
+//! fsyncs that temp file, and then fsyncs the parent directory.
 //!
 //! Every fsync in the crate lives in this module and is counted through
 //! `testkit`; `tests/invariants.rs` checks that each sync call is counted.

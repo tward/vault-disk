@@ -1,23 +1,25 @@
 //! Cross-process single-flight election.
 //!
 //! Several processes periodically need the same expensive result. Left
-//! alone, each process recomputes it every time, multiplying the work.
-//! This module elects ONE producer at a time so the rest wait briefly for
-//! that result instead of all producing it themselves.
+//! alone, each process recomputes it every time, multiplying the work. This
+//! module elects ONE producer at a time so the rest wait briefly for that
+//! result instead of all producing it themselves.
 //!
 //! It owns only the lock-and-poll dance: open an advisory lock, `try_lock`
-//! it, and either win (the caller produces and stores the result, then drops
-//! the guard) or lose (poll briefly for the winner's result, then fall back
-//! to producing locally without storing). A third outcome is unavailable
+//! it, and either win or lose. A winner re-checks `fresh` once: when the
+//! re-check returns a value, the winner gets that shared value and does not
+//! produce, as in [`Coordination::Shared`] and [`Coalesced::Shared`];
+//! otherwise the caller produces and stores the result, then drops the
+//! guard. A loser polls briefly for the winner's result, then falls back to
+//! producing locally without storing. A third outcome is unavailable
 //! coordination: the lock file could not be opened, or the lock call failed
 //! with an error other than contention, and then the caller produces locally
 //! without storing, as in [`Coordination::Unavailable`] and
-//! [`Coalesced::ProduceLocal`]. The freshness check, the
-//! production, and the storage belong to the caller, which differ too much
-//! across call sites to share; only the election is common, so only the
-//! election lives here. This module never reads or writes the shared result
-//! itself: the caller's `fresh` closure does the reading, and the caller
-//! does the storing.
+//! [`Coalesced::ProduceLocal`]. The freshness check, the production, and the
+//! storage belong to the caller, which differ too much across call sites to
+//! share; only the election is common, so only the election lives here. This
+//! module never reads or writes the shared result itself: the caller's
+//! `fresh` closure does the reading, and the caller does the storing.
 //!
 //! Uses only the standard library; it does not depend on the `atomic` or
 //! `lock` modules.

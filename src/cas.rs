@@ -58,10 +58,15 @@ fn io_error(path: &Path, source: io::Error) -> CasErr {
 /// `expected` is the digest of an earlier read of the same file (see
 /// [`crate::read_with_digest`]). The path is first resolved with
 /// `canonicalize`, and a file missing at this point returns
-/// [`CasErr::Conflict`] with `found` set to `None` before any temp file is
-/// written. Once the path resolves, every call writes `bytes` to a temp file
-/// beside the resolved file and fsyncs that temp file before comparing (the
-/// first fsync). The file is then read and compared exactly once against
+/// [`CasErr::Conflict`] with `found` set to `None`. After `canonicalize`
+/// succeeds, the resolved file's metadata is read on Unix, for its
+/// permission bits. A file missing at that step returns
+/// [`CasErr::Conflict`] with `found` set to `None`, and any other error at
+/// that step returns [`CasErr::Io`]. Both outcomes, like the missing file at
+/// resolution, happen before any temp file exists and with no fsync issued.
+/// A call that passes both steps writes `bytes` to a temp file beside the
+/// resolved file and fsyncs that temp file before comparing (the first
+/// fsync). The file is then read and compared exactly once against
 /// `expected`; on a mismatch the call returns [`CasErr::Conflict`], having
 /// issued one fsync and removed its temp file on return. If the file
 /// disappears after the temp file is written, the read of it fails and the
