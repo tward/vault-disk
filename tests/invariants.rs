@@ -183,7 +183,10 @@ fn uncounted_sync_violations(source: &str) -> Vec<usize> {
 fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
     for name in support::dir_entry_names(dir) {
         let path = dir.join(name);
-        if path.is_dir() {
+        if std::fs::metadata(&path)
+            .unwrap_or_else(|err| panic!("cannot read entry {}: {err}", path.display()))
+            .is_dir()
+        {
             collect_rs_files(&path, out);
         } else if path.extension().is_some_and(|ext| ext == "rs") {
             out.push(path);
