@@ -421,6 +421,30 @@ fn remove_missing_file_conflicts() {
     expect_conflict(err, &path, expected, None);
 }
 
+#[test]
+fn remove_missing_file_conflicts_with_zero_fsyncs() {
+    if child_role().is_none() {
+        run_isolated(
+            "remove_missing_file_conflicts_with_zero_fsyncs",
+            "remove-missing-count",
+        );
+        return;
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("absent.bin");
+    let expected = Digest::of(b"whatever");
+
+    let before = testkit::fsync_count();
+    let err = remove_if_unchanged(&path, &expected).unwrap_err();
+    let after = testkit::fsync_count();
+
+    expect_conflict(err, &path, expected, None);
+    assert_eq!(after, before, "a remove of a missing file issues no fsync");
+    let entries = dir_entry_names(dir.path());
+    assert!(entries.is_empty(), "directory must stay empty: {entries:?}");
+}
+
 #[cfg(unix)]
 #[test]
 fn remove_through_symlink_removes_link_and_keeps_target() {
