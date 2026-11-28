@@ -100,7 +100,7 @@ pub fn link_executable_atomically(src: &Path, dst: &Path) -> Result<()> {
 
 /// Whether a temp+rename write fsyncs before it becomes observable.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Fsync {
+pub(crate) enum Fsync {
     /// fsync the temp file and the parent dir; survives power loss. For
     /// state where losing the last write would be a real loss.
     Durable,
@@ -109,17 +109,17 @@ enum Fsync {
     Skip,
 }
 
-struct TempFileGuard {
+pub(crate) struct TempFileGuard {
     path: PathBuf,
     active: bool,
 }
 
 impl TempFileGuard {
-    fn new(path: PathBuf) -> Self {
+    pub(crate) fn new(path: PathBuf) -> Self {
         TempFileGuard { path, active: true }
     }
 
-    fn disarm(&mut self) {
+    pub(crate) fn disarm(&mut self) {
         self.active = false;
     }
 }
@@ -207,7 +207,7 @@ fn replace_whole_file(
     })
 }
 
-fn write_temp_file(
+pub(crate) fn write_temp_file(
     tmp: &Path,
     fsync: Fsync,
     mode: Option<u32>,
@@ -267,7 +267,7 @@ fn publish_temp(
     Ok(())
 }
 
-fn create_temp_file(path: &Path, mode: Option<u32>) -> io::Result<File> {
+pub(crate) fn create_temp_file(path: &Path, mode: Option<u32>) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options.write(true).create(true).truncate(true);
     #[cfg(unix)]
@@ -355,7 +355,7 @@ pub fn truncate_file(path: &Path, len: u64) -> Result<()> {
     Ok(())
 }
 
-fn sync_parent_dir(path: &Path) -> Result<()> {
+pub(crate) fn sync_parent_dir(path: &Path) -> Result<()> {
     let Some(parent) = path.parent() else {
         return Ok(());
     };
@@ -452,7 +452,7 @@ pub mod testkit {
     }
 }
 
-fn temp_sibling(path: &Path) -> PathBuf {
+pub(crate) fn temp_sibling(path: &Path) -> PathBuf {
     let pid = std::process::id();
     let nonce = uuid::Uuid::now_v7().simple();
     let file_name = path

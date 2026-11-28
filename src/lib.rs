@@ -2,7 +2,8 @@
 //! atomic publish, per-path advisory locking (`lock`), single-flight
 //! election (`single_flight`), and a content digest ([`Digest`],
 //! [`read_with_digest`]) that serves as the revision token for
-//! compare-and-swap operations.
+//! compare-and-swap on a file ([`publish_if_unchanged`],
+//! [`remove_if_unchanged`]).
 
 #![forbid(unsafe_code)]
 
@@ -10,6 +11,8 @@ pub mod atomic;
 pub mod lock;
 pub mod single_flight;
 
+mod cas;
 mod digest;
 
+pub use cas::{CasErr, publish_if_unchanged, remove_if_unchanged};
 pub use digest::{Digest, DigestParseErr, read_with_digest};
