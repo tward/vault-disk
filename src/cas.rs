@@ -19,36 +19,22 @@ use crate::digest::Digest;
 #[derive(Debug, thiserror::Error)]
 pub enum CasErr {
     /// `found` is `None` when no file exists at the path.
+    #[error(
+        "conflict at {}: expected {} but {}",
+        path.display(),
+        expected,
+        found.map_or_else(
+            || "no file exists".to_string(),
+            |found| format!("found {found}")
+        )
+    )]
     Conflict {
         path: PathBuf,
         expected: Digest,
         found: Option<Digest>,
     },
+    #[error(transparent)]
     Io(#[from] AtomicErr),
-}
-
-impl std::fmt::Display for CasErr {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            CasErr::Conflict {
-                path,
-                expected,
-                found,
-            } => match found {
-                Some(found) => write!(
-                    f,
-                    "conflict at {}: expected {expected} but found {found}",
-                    path.display()
-                ),
-                None => write!(
-                    f,
-                    "conflict at {}: expected {expected} but no file exists",
-                    path.display()
-                ),
-            },
-            CasErr::Io(source) => write!(f, "{source}"),
-        }
-    }
 }
 
 fn missing_conflict(path: &Path, expected: &Digest) -> CasErr {

@@ -5,7 +5,7 @@ mod support;
 use std::path::Path;
 
 use support::{child_role, run_isolated};
-use vault_disk::atomic::testkit;
+use vault_disk::atomic::{AtomicErr, testkit};
 use vault_disk::{CasErr, Digest, publish_if_unchanged, read_with_digest, remove_if_unchanged};
 
 /// Assert that no entry in `dir` is a temp sibling of `file_name`, i.e. no
@@ -52,6 +52,62 @@ fn expect_conflict(err: CasErr, path: &Path, expected: Digest, found: Option<Dig
 fn cas_err_implements_std_error() {
     fn assert_error<T: std::error::Error + 'static>() {}
     assert_error::<CasErr>();
+}
+
+#[test]
+fn cas_err_io_variant_is_transparent() {
+    let inner = std::io::Error::other("underlying failure");
+    let err = CasErr::Io(AtomicErr::Io {
+        path: std::path::PathBuf::from("file.bin"),
+        source: inner,
+    });
+
+    // Display delegates to the wrapped error, so a chain printer does not
+    // repeat the AtomicErr message.
+    assert_eq!(
+        err.to_string(),
+        "cannot access file.bin: underlying failure"
+    );
+
+    // source() reaches the io::Error directly, so a downcast to io::Error
+    // succeeds.
+    let source = std::error::Error::source(&err).expect("Io variant has a source");
+    let io_err = source
+        .downcast_ref::<std::io::Error>()
+        .expect("source() must downcast to io::Error");
+    assert_eq!(io_err.kind(), std::io::ErrorKind::Other);
+    assert_eq!(io_err.to_string(), "underlying failure");
+}
+
+#[test]
+fn conflict_message_renders_found_or_no_file() {
+    let dir = tempfile::tempdir().unwrap();
+
+    let path = dir.path().join("file.bin");
+    std::fs::write(&path, b"actual content").unwrap();
+    let expected = Digest::of(b"something else");
+    let err = remove_if_unchanged(&path, &expected).unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        format!(
+            "conflict at {}: expected {} but found {}",
+            path.display(),
+            expected,
+            Digest::of(b"actual content")
+        )
+    );
+
+    let absent = dir.path().join("absent.bin");
+    let expected = Digest::of(b"whatever");
+    let err = remove_if_unchanged(&absent, &expected).unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        format!(
+            "conflict at {}: expected {} but no file exists",
+            absent.display(),
+            expected
+        )
+    );
 }
 
 #[test]
