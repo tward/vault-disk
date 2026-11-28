@@ -47,20 +47,30 @@ pub(crate) enum Stage {
 #[cfg(feature = "failpoints")]
 static ARMED: std::sync::Mutex<Option<(Stage, std::path::PathBuf)>> = std::sync::Mutex::new(None);
 
-/// Arm one stage for this process.
 #[cfg(feature = "failpoints")]
-pub fn arm(stage: Stage, marker: &Path) {
+fn lock_armed() -> std::sync::MutexGuard<'static, Option<(Stage, std::path::PathBuf)>> {
     ARMED
         .lock()
-        .expect("armed stage mutex poisoned")
-        .replace((stage, marker.to_path_buf()));
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Arm one stage for this process.
+///
+/// A poisoned lock is recovered: a panic in one thread holding the lock
+/// never panics every later operation in the process.
+#[cfg(feature = "failpoints")]
+pub fn arm(stage: Stage, marker: &Path) {
+    lock_armed().replace((stage, marker.to_path_buf()));
 }
 
 /// An operation reached `stage`; if it is the armed one, create the marker
 /// file and block without returning, panicking, or unwinding.
+///
+/// A poisoned lock is recovered, so a stage that is not armed never panics
+/// and never blocks.
 #[cfg(feature = "failpoints")]
 pub(crate) fn reached(stage: Stage) {
-    let armed = ARMED.lock().expect("armed stage mutex poisoned").clone();
+    let armed = lock_armed().clone();
     let Some((armed_stage, marker)) = armed else {
         return;
     };
@@ -75,3 +85,36 @@ pub(crate) fn reached(stage: Stage) {
 
 #[cfg(not(feature = "failpoints"))]
 pub(crate) fn reached(_stage: Stage) {}
+
+#[cfg(all(test, feature = "failpoints"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recovered_from_a_poisoned_lock() {
+        // Stage::CreatePublished is safe to arm here: unit tests exist only
+        // in src/atomic.rs, src/digest.rs, src/lock.rs, and
+        // src/single_flight.rs, and of the six stages they reach only
+        // Stage::ReplaceBeforeRename, through the atomic writers. The other
+        // five stages are reached only from src/cas.rs and src/create.rs,
+        // which have no unit tests. A later unit test that reaches
+        // CreatePublished conflicts with this one and would block it
+        // forever.
+        let handle = std::thread::spawn(|| {
+            let _guard = lock_armed();
+            panic!("poisoning the armed stage lock on purpose");
+        });
+        assert!(handle.join().is_err());
+        assert!(ARMED.is_poisoned());
+
+        assert!(lock_armed().is_none());
+        reached(Stage::CreatePublished);
+
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join("marker");
+        arm(Stage::CreatePublished, &marker);
+        let armed = lock_armed().take();
+        assert_eq!(armed, Some((Stage::CreatePublished, marker.clone())));
+        assert!(lock_armed().is_none());
+    }
+}
