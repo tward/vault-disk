@@ -56,12 +56,17 @@ fn io_error(path: &Path, source: io::Error) -> CasErr {
 /// content identified by `expected`.
 ///
 /// `expected` is the digest of an earlier read of the same file (see
-/// [`crate::read_with_digest`]). On a match, `bytes` are written to a temp
-/// file beside the file and fsynced, the file is then compared exactly once
-/// against `expected`, and the temp file is renamed over the file, after
-/// which the parent directory is fsynced. A successful call issues exactly
-/// two fsyncs, and a call that returns with success or any error leaves no
-/// temp file.
+/// [`crate::read_with_digest`]). The path is first resolved with
+/// `canonicalize`, and a file missing at this point returns
+/// [`CasErr::Conflict`] with `found` set to `None` before any temp file is
+/// written. Once the path resolves, every call writes `bytes` to a temp file
+/// beside the resolved file and fsyncs that temp file before comparing (the
+/// first fsync). The file is then read and compared exactly once against
+/// `expected`; on a mismatch the call returns [`CasErr::Conflict`], having
+/// issued one fsync and removed its temp file on return. On a match the temp
+/// file is renamed over the file, after which the parent directory is
+/// fsynced. A successful call issues exactly two fsyncs, and a call that
+/// returns with success or any error leaves no temp file.
 ///
 /// Symlinks are followed: when `path` is a symlink, the file it resolves to
 /// is replaced and the symlink is left in place. The replacement carries

@@ -11,7 +11,9 @@
 //! to producing locally without storing). The freshness check, the
 //! production, and the storage belong to the caller, which differ too much
 //! across call sites to share; only the election is common, so only the
-//! election lives here.
+//! election lives here. This module never reads or writes the shared result
+//! itself: the caller's `fresh` closure does the reading, and the caller
+//! does the storing.
 //!
 //! Uses only the standard library; it does not depend on the `atomic` or
 //! `lock` modules.
@@ -28,11 +30,12 @@ pub enum Coalesced<T> {
     /// value and store it, then drop the held guard to release the lock. The
     /// guard keeps the lock exclusive until then.
     Produce(ProducerGuard),
-    /// No producer's result is available — the lock could not be opened, or a
-    /// peer held it but never published in time. Produce the value locally
-    /// but do NOT store it: a wedged producer must not strand this caller,
-    /// and a late local write must not overwrite the elected producer's
-    /// result.
+    /// No producer's result is available: the lock file could not be
+    /// opened, the lock call failed with an error other than contention, or
+    /// a peer held the lock but never published in time. Produce the value
+    /// locally but do NOT store it: a wedged producer must not strand this
+    /// caller, and a late local write must not overwrite the elected
+    /// producer's result.
     ProduceLocal,
 }
 
@@ -44,8 +47,9 @@ pub enum Coordination<T> {
     /// This caller won the election: produce and store the value, then drop
     /// the guard to release the lock.
     Produce(ProducerGuard),
-    /// The lock file could not be opened. Produce the value locally without
-    /// storing it.
+    /// Coordination was unavailable: the lock file could not be opened, or
+    /// the lock call failed with an error other than contention. Produce the
+    /// value locally without storing it.
     Unavailable,
     /// A peer held the lock but never published within the wait window.
     /// Produce the value locally without storing it.
@@ -80,7 +84,7 @@ impl std::fmt::Debug for ProducerGuard {
 /// caller's miss and the lock) and on each poll step while a peer holds the
 /// lock.
 ///
-/// The caller checks its own fast path *before* calling this — by the time we
+/// The caller checks its own fast path *before* calling this: by the time we
 /// contend, the caller has already missed a fresh read.
 pub fn coalesce<T>(
     lock_path: &Path,
@@ -136,7 +140,7 @@ pub fn coordinate<T>(
 }
 
 /// Open (creating if needed) the advisory lock file. `None` means the caller
-/// cannot coordinate — e.g. the parent directory does not exist — and should
+/// cannot coordinate (e.g. the parent directory does not exist) and should
 /// produce directly.
 fn open_lock(path: &Path) -> Option<std::fs::File> {
     std::fs::OpenOptions::new()
@@ -170,7 +174,7 @@ mod tests {
         };
 
         // A second caller, with nothing published, polls then falls back to a
-        // local produce — never a second producer.
+        // local produce; never a second producer.
         let second = coalesce::<()>(&lock, STEP, STEPS, || None);
         assert!(
             matches!(second, Coalesced::ProduceLocal),

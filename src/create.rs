@@ -48,10 +48,8 @@ pub enum CreateErr {
 /// # Example
 ///
 /// ```
-/// let dir =
-///     std::env::temp_dir().join(format!("vault-disk-doc-{}", std::process::id()));
-/// std::fs::create_dir_all(&dir).unwrap();
-/// let path = dir.join("example.bin");
+/// let dir = tempfile::tempdir().unwrap();
+/// let path = dir.path().join("example.bin");
 ///
 /// let digest = vault_disk::create_exclusive(&path, b"hello").unwrap();
 /// assert_eq!(digest, vault_disk::Digest::of(b"hello"));
@@ -61,8 +59,6 @@ pub enum CreateErr {
 /// let err = vault_disk::create_exclusive(&path, b"again").unwrap_err();
 /// assert!(matches!(err, vault_disk::CreateErr::AlreadyExists { .. }));
 /// assert_eq!(std::fs::read(&path).unwrap(), b"hello");
-///
-/// let _ = std::fs::remove_dir_all(&dir);
 /// ```
 pub fn create_exclusive(path: &Path, bytes: &[u8]) -> Result<Digest, CreateErr> {
     if let Some(parent) = path.parent() {
