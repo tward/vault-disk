@@ -30,26 +30,31 @@ pub fn child_command(test_name: &str, role: &str) -> std::process::Command {
     command
 }
 
-/// Run `test_name` in a child process with `CHILD_ROLE_ENV` set to `role`
-/// and wait for it to finish. Panics with the child's output unless the
-/// child exited successfully **and** its output shows exactly one test
+/// The pass condition every child test process in this suite is held to:
+/// the child exited successfully **and** its output shows exactly one test
 /// passed. A filter that matches nothing exits successfully having run
 /// zero tests, and that is treated as a failure.
+pub fn assert_child_passed(status: &std::process::ExitStatus, output: &str) {
+    assert!(
+        status.success(),
+        "child exited with {status}\noutput:\n{output}"
+    );
+    assert!(
+        output.contains("test result: ok. 1 passed"),
+        "child did not run exactly one test\noutput:\n{output}"
+    );
+}
+
+/// Run `test_name` in a child process with `CHILD_ROLE_ENV` set to `role`
+/// and wait for it to finish. Panics with the child's output unless the
+/// child satisfies [`assert_child_passed`].
 pub fn run_isolated(test_name: &str, role: &str) {
     let output = child_command(test_name, role)
         .output()
         .expect("failed to spawn child test process");
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        output.status.success(),
-        "child exited with {}\nstdout:\n{stdout}\nstderr:\n{stderr}",
-        output.status
-    );
-    assert!(
-        stdout.contains("test result: ok. 1 passed"),
-        "child did not run exactly one test\nstdout:\n{stdout}\nstderr:\n{stderr}"
-    );
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert_child_passed(&output.status, &format!("{stdout}\n{stderr}"));
 }
 
 /// A child test process whose stdout and stderr are piped and drained by
@@ -58,6 +63,7 @@ pub fn run_isolated(test_name: &str, role: &str) {
 pub struct KilledChild {
     child: std::process::Child,
     output: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
+    drain: Vec<std::thread::JoinHandle<()>>,
 }
 
 impl KilledChild {
@@ -72,14 +78,29 @@ impl KilledChild {
         let stderr = child.stderr.take().expect("stderr is piped");
         let output = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let out = output.clone();
-        std::thread::spawn(move || drain_into(stdout, &out));
+        let stdout_thread = std::thread::spawn(move || drain_into(stdout, &out));
         let out = output.clone();
-        std::thread::spawn(move || drain_into(stderr, &out));
-        Ok(KilledChild { child, output })
+        let stderr_thread = std::thread::spawn(move || drain_into(stderr, &out));
+        Ok(KilledChild {
+            child,
+            output,
+            drain: vec![stdout_thread, stderr_thread],
+        })
     }
 
     /// Everything the child has printed so far.
     pub fn output_so_far(&self) -> String {
+        let guard = self.output.lock().expect("output mutex poisoned");
+        String::from_utf8_lossy(&guard).into_owned()
+    }
+
+    /// The child's complete output. Joins the drain threads first, so call
+    /// it only after the child has exited; while the child still runs its
+    /// pipes stay open and the join would block.
+    pub fn drained_output(&mut self) -> String {
+        for handle in self.drain.drain(..) {
+            handle.join().expect("output drain thread panicked");
+        }
         let guard = self.output.lock().expect("output mutex poisoned");
         String::from_utf8_lossy(&guard).into_owned()
     }
@@ -153,4 +174,96 @@ pub fn kill_and_reap(child: &mut KilledChild) {
         .signal()
         .expect("the child did not die from a signal");
     assert_eq!(signal, 9, "the child was terminated by signal {signal}");
+}
+
+/// Poll until the child has exited and return its exit status. Kills the
+/// child and fails if the deadline passes; the deadline is a heuristic that
+/// only bounds a run that would otherwise hang.
+pub fn wait_for_exit(
+    child: &mut KilledChild,
+    deadline: std::time::Duration,
+) -> std::process::ExitStatus {
+    let start = std::time::Instant::now();
+    loop {
+        match child.child.try_wait() {
+            Ok(Some(status)) => return status,
+            Ok(None) => {}
+            Err(source) => panic!("failed to poll the child: {source}"),
+        }
+        if start.elapsed() >= deadline {
+            let _ = child.child.kill();
+            let _ = child.child.wait();
+            panic!(
+                "child did not exit within {deadline:?}\noutput:\n{}",
+                child.output_so_far()
+            );
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+/// Write a child's ready file, announcing that it is set up and waiting for
+/// the start gate.
+pub fn announce_ready(path: &std::path::Path) {
+    std::fs::write(path, "ready").expect("write the ready file");
+}
+
+/// Poll until the go file `go` exists. Panics if the deadline passes; the
+/// deadline is a heuristic that only bounds a run that would otherwise
+/// hang.
+pub fn wait_for_go(go: &std::path::Path) {
+    let deadline = std::time::Duration::from_secs(30);
+    let start = std::time::Instant::now();
+    while !go.exists() {
+        if start.elapsed() >= deadline {
+            panic!(
+                "the go file {} did not appear within {deadline:?}",
+                go.display()
+            );
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+/// Announce this child is ready and block until the parent opens the gate.
+pub fn pass_gate(ready: &std::path::Path, go: &std::path::Path) {
+    announce_ready(ready);
+    wait_for_go(go);
+}
+
+/// Wait until every ready file in `ready` exists, then create the go file
+/// so the children's calls overlap instead of running one after another.
+/// Fails with the offender's output if a child exits before the gate
+/// opens, and kills every still-running child and fails if the deadline
+/// passes. The deadline is a heuristic that only bounds a run that would
+/// otherwise hang.
+pub fn wait_for_ready_and_open_gate(
+    ready: &[&std::path::Path],
+    go: &std::path::Path,
+    children: &mut [KilledChild],
+) {
+    let deadline = std::time::Duration::from_secs(30);
+    let start = std::time::Instant::now();
+    loop {
+        if ready.iter().all(|path| path.exists()) {
+            std::fs::write(go, "go").expect("open the start gate");
+            return;
+        }
+        for (index, child) in children.iter_mut().enumerate() {
+            if let Ok(Some(status)) = child.child.try_wait() {
+                panic!(
+                    "child {index} exited before the gate opened with {status}\noutput:\n{}",
+                    child.output_so_far()
+                );
+            }
+        }
+        if start.elapsed() >= deadline {
+            for child in children.iter_mut() {
+                let _ = child.child.kill();
+                let _ = child.child.wait();
+            }
+            panic!("not every ready file appeared within {deadline:?}");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
 }
