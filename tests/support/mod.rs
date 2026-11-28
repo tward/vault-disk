@@ -147,15 +147,15 @@ fn drain_into(
 }
 
 /// Wait until `marker` exists. The marker is checked once more if the
-/// child is seen to have exited, and the function returns normally if it
-/// exists by then; otherwise it fails with the child's complete output,
-/// taken after the output drains finish. When the deadline passes, the
-/// child is killed and the helper fails with a message that carries the
-/// child's complete output, taken after the reap and after the output
-/// drains finish. The only path that reads no output is a failed
-/// reap, where the child could not be reaped. The bound is 30 seconds,
-/// and the deadline is a heuristic that only bounds a run that would
-/// otherwise hang.
+/// child is seen to have exited, and the function returns normally
+/// if it exists by then; otherwise it fails with the child's complete
+/// output, taken after the output drains finish. When the deadline
+/// passes, the child is killed and the helper fails with a message that
+/// carries the child's complete output, taken after the reap and after
+/// the output drains finish. On the deadline path, the only case that
+/// reads no output is a failed reap, where the child could not be
+/// reaped. The bound is 30 seconds, and the deadline is a heuristic
+/// that only bounds a run that would otherwise hang.
 pub fn wait_for_marker(child: &mut TestChild, marker: &std::path::Path) {
     wait_for_marker_within(child, marker, std::time::Duration::from_secs(30));
 }
@@ -167,10 +167,10 @@ pub fn wait_for_marker(child: &mut TestChild, marker: &std::path::Path) {
 /// with the child's complete output, taken after the output drains
 /// finish. When the deadline passes, the child is killed and the helper
 /// fails with a message that carries the child's complete output, taken
-/// after the reap and after the output drains finish. The only path that
-/// reads no output is a failed reap, where the child could not be
-/// reaped. The deadline is a heuristic that only bounds a run that would
-/// otherwise hang.
+/// after the reap and after the output drains finish. On the deadline
+/// path, the only case that reads no output is a failed reap, where the
+/// child could not be reaped. The deadline is a heuristic that only
+/// bounds a run that would otherwise hang.
 pub fn wait_for_marker_within(
     child: &mut TestChild,
     marker: &std::path::Path,
@@ -244,11 +244,12 @@ pub fn kill_and_reap(child: &mut TestChild) {
 }
 
 /// Poll until the child has exited and return its exit status. If the
-/// deadline passes, kills the child and fails; the failure message carries
-/// the child's complete output, taken after the child is reaped and the
-/// output drains finish. The only path that reads no output is a failed
-/// reap, where the child could not be reaped. The deadline is a heuristic
-/// that only bounds a run that would otherwise hang.
+/// deadline passes, kills the child and fails; the failure message
+/// carries the child's complete output, taken after the child is reaped
+/// and the output drains finish. On the deadline path, the only case
+/// that reads no output is a failed reap, where the child could not be
+/// reaped. The deadline is a heuristic that only bounds a run that
+/// would otherwise hang.
 pub fn wait_for_exit(
     child: &mut TestChild,
     deadline: std::time::Duration,
@@ -305,19 +306,19 @@ pub fn pass_gate(ready: &std::path::Path, go: &std::path::Path) {
     wait_for_go(go);
 }
 
-/// Wait until every ready file in `ready` exists, then create the go file
-/// so the children's calls overlap instead of running one after another.
-/// The ready files are checked once more if a child is seen to have
-/// exited, and the gate is opened if every ready file exists by then;
-/// otherwise it fails with that child's complete output, taken after the
-/// output drains finish. When the deadline passes, every child is killed
-/// and the helper fails with a message that carries the complete output
-/// of every child it killed, taken after the reap and after the output
-/// drains finish. The only path that reads no output is a failed
-/// reap: if any child cannot be reaped, the message names each failed
-/// reap and no child's output is read. The bound is 30 seconds, and the
-/// deadline is a heuristic that only bounds a run that would otherwise
-/// hang.
+/// Wait until every ready file in `ready` exists, then create the go
+/// file so the children's calls overlap instead of running one after
+/// another. The ready files are checked once more if a child is seen to
+/// have exited, and the gate is opened if every ready file exists by
+/// then; otherwise it fails with that child's complete output, taken
+/// after the output drains finish. When the deadline passes, every
+/// child is killed and the helper fails with a message that carries the
+/// complete output of every child it killed, taken after the reap and
+/// after the output drains finish. On the deadline path, the only case
+/// that reads no output is a failed reap: if any child cannot be
+/// reaped, the message names each failed reap and no child's output is
+/// read. The bound is 30 seconds, and the deadline is a heuristic that
+/// only bounds a run that would otherwise hang.
 pub fn wait_for_ready_and_open_gate(
     ready: &[&std::path::Path],
     go: &std::path::Path,
@@ -328,18 +329,19 @@ pub fn wait_for_ready_and_open_gate(
 
 /// The deadline-taking form of [`wait_for_ready_and_open_gate`], where
 /// the caller supplies `deadline` instead of the fixed 30-second bound.
-/// Wait until every ready file in `ready` exists, then create the go file
-/// so the children's calls overlap instead of running one after another.
-/// The ready files are checked once more if a child is seen to have
-/// exited, and the gate is opened if every ready file exists by then;
-/// otherwise it fails with that child's complete output, taken after the
-/// output drains finish. When the deadline passes, every child is killed
-/// and the helper fails with a message that carries the complete output
-/// of every child it killed, taken after the reap and after the output
-/// drains finish. The only path that reads no output is a failed reap:
-/// if any child cannot be reaped, the message names each failed reap and
-/// no child's output is read. The deadline is a heuristic that only
-/// bounds a run that would otherwise hang.
+/// Wait until every ready file in `ready` exists, then create the go
+/// file so the children's calls overlap instead of running one after
+/// another. The ready files are checked once more if a child is seen to
+/// have exited, and the gate is opened if every ready file exists by
+/// then; otherwise it fails with that child's complete output, taken
+/// after the output drains finish. When the deadline passes, every
+/// child is killed and the helper fails with a message that carries the
+/// complete output of every child it killed, taken after the reap and
+/// after the output drains finish. On the deadline path, the only case
+/// that reads no output is a failed reap: if any child cannot be
+/// reaped, the message names each failed reap and no child's output is
+/// read. The deadline is a heuristic that only bounds a run that would
+/// otherwise hang.
 pub fn wait_for_ready_and_open_gate_within(
     ready: &[&std::path::Path],
     go: &std::path::Path,
@@ -353,15 +355,19 @@ pub fn wait_for_ready_and_open_gate_within(
             return;
         }
         for (index, child) in children.iter_mut().enumerate() {
-            if let Ok(Some(status)) = child.child.try_wait() {
-                if ready.iter().all(|path| path.exists()) {
-                    std::fs::write(go, "go").expect("open the start gate");
-                    return;
+            match child.child.try_wait() {
+                Ok(Some(status)) => {
+                    if ready.iter().all(|path| path.exists()) {
+                        std::fs::write(go, "go").expect("open the start gate");
+                        return;
+                    }
+                    let output = child.drained_output();
+                    panic!(
+                        "child {index} exited before the gate opened with {status}\noutput:\n{output}"
+                    );
                 }
-                let output = child.drained_output();
-                panic!(
-                    "child {index} exited before the gate opened with {status}\noutput:\n{output}"
-                );
+                Ok(None) => {}
+                Err(source) => panic!("failed to poll child {index}: {source}"),
             }
         }
         if start.elapsed() >= deadline {
