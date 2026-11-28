@@ -735,4 +735,26 @@ mod tests {
         sync_parent_dir(Path::new("/")).unwrap();
         sync_parent_dir(Path::new("")).unwrap();
     }
+
+    #[test]
+    fn entry_names_panics_naming_a_missing_directory() {
+        let dir = tempdir().unwrap();
+        let missing = dir.path().join("never-created");
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = entry_names(&missing);
+        }));
+        let payload = match result {
+            Ok(()) => panic!("the call returned normally; it was expected to panic"),
+            Err(payload) => payload,
+        };
+        let message = payload
+            .downcast_ref::<String>()
+            .cloned()
+            .unwrap_or_else(|| panic!("the panic payload is not a String"));
+        let missing_display = missing.display().to_string();
+        assert!(
+            message.contains(&missing_display),
+            "the failure must name the missing directory as Path::display renders it:\n{message}"
+        );
+    }
 }

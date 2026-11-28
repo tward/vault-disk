@@ -278,3 +278,18 @@ fn wait_for_ready_and_open_gate_reports_a_deadline_with_every_child_output() {
         "the gate must not open for lingering children"
     );
 }
+
+#[test]
+fn dir_entry_names_panics_naming_a_missing_directory() {
+    let dir = tempfile::tempdir().expect("create a temp dir");
+    let missing = dir.path().join("never-created");
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        support::dir_entry_names(&missing);
+    }));
+    let message = panic_message(result);
+    let missing_display = missing.display().to_string();
+    assert!(
+        message.contains(&missing_display),
+        "the failure must name the missing directory as Path::display renders it:\n{message}"
+    );
+}

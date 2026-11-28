@@ -6,8 +6,8 @@
 //! what to run. The library reads no environment variable; only test code
 //! does.
 //!
-//! The module also holds the strict directory listing the leftover scans
-//! use.
+//! The module also holds the strict directory listing that the leftover
+//! scans and the source-file walk in `tests/invariants.rs` use.
 
 #![allow(dead_code)]
 
