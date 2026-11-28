@@ -1,6 +1,7 @@
 //! Whole-file publish, append, and sync primitives.
 //!
-//! This module's whole-file writers fall into two classes:
+//! Apart from [`link_executable_atomically`], this module's whole-file
+//! writers fall into two classes:
 //!
 //! - durable writes, headed by [`write_temp_then_rename`] and its siblings,
 //!   fsync the temp file before the rename and the parent directory after
@@ -19,11 +20,13 @@
 //! [`publish_if_unchanged`](crate::publish_if_unchanged) also publishes
 //! through a temp file and a rename, and documents its own fsyncs.
 //!
-//! Two other whole-file writers publish differently.
+//! One other whole-file writer publishes differently.
 //! [`create_exclusive`](crate::create_exclusive) writes a temp file of the
 //! same name shape and publishes it by hard link, not by rename.
-//! [`link_executable_atomically`], on its hard-link path, writes no data
-//! and fsyncs only the parent directory and no temp file.
+//! [`link_executable_atomically`] publishes by the same temp-name rename
+//! as the rest of the module: on its hard-link path the temp name is a
+//! hard link to the source, so it fsyncs only the parent directory and no
+//! temp file.
 //!
 //! Every fsync in the crate lives in this module and is counted through
 //! `testkit`; `tests/invariants.rs` checks that each sync call is counted.
