@@ -1,13 +1,15 @@
 //! Operations on bare relative file names: a path with no directory
 //! component, such as `a.bin`, written, created, removed, appended,
 //! published, linked, locked, and swept in the process's current directory.
-//! The lock test covers PathLock on a bare relative lock name. The
-//! sweep test covers the temp-sibling sweep of a bare name, including the
-//! age rule, the stem prefix rule, and the no-parent paths; the other tests
-//! cover the durable operations plus the remaining file operations on bare
-//! names. The working directory and the fsync counter are both process-wide,
-//! so the assertions run in a child process whose working directory is a
-//! fresh temp directory and which runs exactly one test.
+//! The lock test covers `PathLock` on a bare relative lock name,
+//! including that a held guard excludes a second acquirer of the same
+//! name. The sweep test covers the temp-sibling sweep of a bare name,
+//! including the age rule, the stem prefix rule, and the no-parent
+//! paths; the other tests cover the durable operations plus the
+//! remaining file operations on bare names. The working directory and
+//! the fsync counter are both process-wide, so the assertions run in
+//! a child process whose working directory is a fresh temp directory
+//! and which runs exactly one test.
 
 mod support;
 
@@ -232,7 +234,20 @@ fn path_lock_succeeds_on_bare_lock_names() {
     let guard = vault_disk::lock::PathLock::acquire(Path::new("first.lock"))
         .expect("acquire on a bare relative lock name must succeed");
     assert_regular_file_in_working_dir("first.lock");
+    match vault_disk::lock::PathLock::try_acquire(Path::new("first.lock")) {
+        Err(err) => panic!("try_acquire on a held bare lock name must not error: {err}"),
+        Ok(Some(_)) => {
+            panic!("a held bare lock name must exclude a second acquirer of the same name")
+        }
+        Ok(None) => {}
+    }
     drop(guard);
+    let reacquired = match vault_disk::lock::PathLock::try_acquire(Path::new("first.lock")) {
+        Err(err) => panic!("try_acquire after the guard drops must not error: {err}"),
+        Ok(None) => panic!("a bare lock name must be acquirable after the guard drops"),
+        Ok(Some(guard)) => guard,
+    };
+    drop(reacquired);
 
     let second = match vault_disk::lock::PathLock::try_acquire(Path::new("second.lock")) {
         Err(err) => panic!("try_acquire on a bare relative lock name must not error: {err}"),
