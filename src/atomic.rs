@@ -1,18 +1,22 @@
 //! Whole-file publish, append, and sync primitives.
 //!
-//! Two write classes cover every whole-file write in this crate:
+//! Two classes cover every whole-file write in this crate:
 //!
-//! - [`write_temp_then_rename`] (durable) and
-//!   [`write_temp_then_rename_cache`] (rename-atomic, no fsync) for whole
-//!   files.
-//! - [`append_record_bytes`] for append-only logs: one `write()` per record,
-//!   no fsync on the record itself.
+//! - durable writes, headed by [`write_temp_then_rename`] and its siblings,
+//!   fsync the temp file before the rename and the parent directory after
+//!   it;
+//! - cache writes, headed by [`write_temp_then_rename_cache`] and its
+//!   siblings, skip both fsyncs and stay rename-atomic.
+//!
+//! [`append_record_bytes`] is a separate primitive for append-only logs,
+//! outside the whole-file classes: one `write()` per record, no fsync on the
+//! record itself.
 //!
 //! A whole-file write goes to a temp file named
 //! `.<file name>.tmp.<pid>.<nonce>` in the destination's directory, then a
 //! rename puts it at the destination: a reader sees the old file or the new
 //! one, never a partial one. Every fsync in the crate lives in this module
-//! and is counted through [`testkit`]; `tests/invariants.rs` checks that
+//! and is counted through `testkit`; `tests/invariants.rs` checks that
 //! each sync call is counted.
 
 use std::fs::{File, OpenOptions};
@@ -24,6 +28,10 @@ use serde::Serialize;
 #[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 
+/// The error type of this module's operations. `Io` carries the path the
+/// failing step was working on (which can be the destination, its temp file,
+/// or the parent directory) and the underlying I/O error. `Json` wraps a
+/// serialization failure from the JSON writers.
 #[derive(Debug, thiserror::Error)]
 pub enum AtomicErr {
     #[error("cannot access {path}: {source}")]
@@ -36,6 +44,7 @@ pub enum AtomicErr {
     Json(#[from] serde_json::Error),
 }
 
+/// The result alias of this module, with [`AtomicErr`] as its error type.
 pub type Result<T> = std::result::Result<T, AtomicErr>;
 
 /// Write raw bytes to `path` via a same-directory temp file followed by an
@@ -78,7 +87,11 @@ pub fn write_executable_bytes_atomically(path: &Path, bytes: &[u8]) -> Result<()
 }
 
 /// Atomically replace `dst` with a hardlink to the executable at `src`.
-/// Filesystems that reject the link fall back to an executable byte copy.
+/// When the hard link succeeds, the call fsyncs only the parent directory:
+/// one fsync, because the link adds a name for an inode whose data this
+/// call did not write. When the hard link fails, for any reason, the bytes
+/// of `src` are copied into a mode-0755 temp file, and that path fsyncs the
+/// temp file and then the parent directory: two fsyncs.
 #[must_use = "durability barrier; check the result"]
 pub fn link_executable_atomically(src: &Path, dst: &Path) -> Result<()> {
     publish_temp(dst, Fsync::Durable, |tmp| {
@@ -375,10 +388,13 @@ pub(crate) fn sync_parent_dir(path: &Path) -> Result<()> {
     sync_dir(parent)
 }
 
-/// Remove temp siblings of `path` old enough that they cannot be an active
-/// write by this process. Siblings are named `.<file name>.tmp.<pid>.<nonce>`;
-/// this matches that prefix and removes each match at least `min_age` old,
-/// returning the count.
+/// Remove temp siblings of `path` whose modification time is at least
+/// `min_age` in the past, and return how many were removed. A sibling is any
+/// entry in `path`'s directory whose name starts with `.<file name>.tmp.`;
+/// the pid and nonce are not inspected. The age test therefore applies to
+/// temp siblings written by any process. `min_age` is the only thing that
+/// keeps the sweep away from a write still in progress, in this process or
+/// another.
 pub fn sweep_stale_temp_siblings(path: &Path, min_age: Duration) -> usize {
     let Some(parent) = path.parent() else {
         return 0;
@@ -413,6 +429,13 @@ pub fn sweep_stale_temp_siblings(path: &Path, min_age: Duration) -> usize {
     removed
 }
 
+/// Whether `name` matches the accepted temp name shape: the name contains
+/// `.tmp.`, and the last occurrence is not at the very start, so at least
+/// one character precedes it; the text after that last `.tmp.` is
+/// `<pid>.<nonce>`, split at its first `.`; `<pid>` is one or more ASCII
+/// digits; and `<nonce>` is exactly 32 ASCII hexadecimal digits, in either
+/// case. A leading dot is not required, and what precedes `.tmp.` is not
+/// checked beyond being non-empty.
 pub fn is_orphan_temp_name(name: &str) -> bool {
     let Some(idx) = name.rfind(".tmp.") else {
         return false;
@@ -578,14 +601,17 @@ mod tests {
 
         assert_eq!(tmp.parent(), Some(dir.path()));
         let name = tmp.file_name().expect("temp file name").to_str().unwrap();
-        let sweep_prefix = ".file.json.tmp.";
-        assert!(name.starts_with(sweep_prefix), "name: {name}");
         let expected_prefix = format!(".file.json.tmp.{}.", std::process::id());
         assert!(name.starts_with(&expected_prefix), "name: {name}");
         let nonce = &name[expected_prefix.len()..];
         assert_eq!(nonce.len(), 32);
         assert!(nonce.bytes().all(|b| b.is_ascii_hexdigit()));
         assert!(is_orphan_temp_name(name));
+
+        std::fs::write(&tmp, b"stale temp").unwrap();
+        let removed = sweep_stale_temp_siblings(&destination, Duration::ZERO);
+        assert_eq!(removed, 1);
+        assert!(!tmp.exists());
     }
 
     #[cfg(unix)]
