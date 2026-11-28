@@ -394,16 +394,22 @@ pub(crate) fn sync_parent_dir(path: &Path) -> Result<()> {
 /// the pid and nonce are not inspected. The age test therefore applies to
 /// temp siblings written by any process. `min_age` is the only thing that
 /// keeps the sweep away from a write still in progress, in this process or
-/// another.
+/// another. A bare file name scans the current directory, and a path with
+/// no parent at all (the root or the empty path) returns 0.
 pub fn sweep_stale_temp_siblings(path: &Path, min_age: Duration) -> usize {
     let Some(parent) = path.parent() else {
         return 0;
+    };
+    let scan_dir = if parent.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        parent
     };
     let Some(file_name) = path.file_name().and_then(|name| name.to_str()) else {
         return 0;
     };
     let prefix = format!(".{file_name}.tmp.");
-    let Ok(entries) = std::fs::read_dir(parent) else {
+    let Ok(entries) = std::fs::read_dir(scan_dir) else {
         return 0;
     };
     let now = SystemTime::now();
