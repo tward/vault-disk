@@ -164,7 +164,8 @@ pub fn publish_if_unchanged(
 /// is removed and the parent directory fsynced, so a successful call issues
 /// exactly one fsync. A conflict, from a stale digest or from a missing file,
 /// returns [`CasErr::Conflict`] before anything is removed and with no fsync;
-/// for a missing file, `found` is `None`.
+/// for a missing file, `found` is `None`. A read error other than a missing
+/// file returns [`CasErr::Io`] before anything is removed and with no fsync.
 ///
 /// The read follows symlinks: when `path` is a symlink, the target's
 /// content is compared and the link itself is removed, leaving the target.

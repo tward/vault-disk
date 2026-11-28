@@ -465,3 +465,41 @@ fn remove_through_symlink_removes_link_and_keeps_target() {
     assert!(target.exists(), "the target must remain");
     assert_eq!(std::fs::read(&target).unwrap(), b"target content");
 }
+
+#[cfg(unix)]
+#[test]
+fn remove_dangling_symlink_conflicts_and_leaves_link_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let link = dir.path().join("link.bin");
+    let target = dir.path().join("target.bin");
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    let expected = Digest::of(b"anything");
+
+    let err = remove_if_unchanged(&link, &expected).unwrap_err();
+
+    expect_conflict(err, &link, expected, None);
+    let file_type = std::fs::symlink_metadata(&link).unwrap().file_type();
+    assert!(file_type.is_symlink(), "the link must remain a symlink");
+    let err = std::fs::symlink_metadata(&target).unwrap_err();
+    assert_eq!(
+        err.kind(),
+        std::io::ErrorKind::NotFound,
+        "nothing may exist at the target"
+    );
+}
+
+#[test]
+fn remove_directory_returns_io_error_and_leaves_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("adir");
+    std::fs::create_dir(&path).unwrap();
+    let expected = Digest::of(b"anything");
+
+    let result = remove_if_unchanged(&path, &expected);
+    match result {
+        Err(CasErr::Io(_)) => {}
+        other => panic!("expected Err(CasErr::Io(_)), got {other:?}"),
+    }
+
+    assert!(path.is_dir(), "the directory must remain");
+}
