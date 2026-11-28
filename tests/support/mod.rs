@@ -152,10 +152,12 @@ fn drain_into(
     }
 }
 
-/// Wait until `marker` exists. Fails with the child's output where
-/// available if the child exits before the marker appears; kills the child
-/// and fails if the deadline passes. The deadline is a heuristic that only
-/// bounds a run that would otherwise hang.
+/// Wait until `marker` exists. The marker is checked once more if the
+/// child is seen to have exited, and the function returns normally if it
+/// exists by then; otherwise it fails with the child's complete output,
+/// taken after the output drains finish. Kills the child and fails if the
+/// deadline passes. The deadline is a heuristic that only bounds a run
+/// that would otherwise hang.
 pub fn wait_for_marker(child: &mut TestChild, marker: &std::path::Path) {
     let start = std::time::Instant::now();
     let deadline = std::time::Duration::from_secs(30);
@@ -164,10 +166,13 @@ pub fn wait_for_marker(child: &mut TestChild, marker: &std::path::Path) {
             return;
         }
         match child.child.try_wait() {
-            Ok(Some(status)) => panic!(
-                "child exited before the marker appeared with {status}\noutput:\n{}",
-                child.output_so_far()
-            ),
+            Ok(Some(status)) => {
+                if marker.exists() {
+                    return;
+                }
+                let output = child.drained_output();
+                panic!("child exited before the marker appeared with {status}\noutput:\n{output}");
+            }
             Ok(None) => {}
             Err(source) => panic!("failed to poll the child: {source}"),
         }
@@ -249,10 +254,12 @@ pub fn pass_gate(ready: &std::path::Path, go: &std::path::Path) {
 
 /// Wait until every ready file in `ready` exists, then create the go file
 /// so the children's calls overlap instead of running one after another.
-/// Fails with the offender's output if a child exits before the gate
-/// opens, and kills every still-running child and fails if the deadline
-/// passes. The deadline is a heuristic that only bounds a run that would
-/// otherwise hang.
+/// The ready files are checked once more if a child is seen to have
+/// exited, and the gate is opened if every ready file exists by then;
+/// otherwise it fails with that child's complete output, taken after the
+/// output drains finish. Kills every still-running child and fails if the
+/// deadline passes. The deadline is a heuristic that only bounds a run
+/// that would otherwise hang.
 pub fn wait_for_ready_and_open_gate(
     ready: &[&std::path::Path],
     go: &std::path::Path,
@@ -267,9 +274,13 @@ pub fn wait_for_ready_and_open_gate(
         }
         for (index, child) in children.iter_mut().enumerate() {
             if let Ok(Some(status)) = child.child.try_wait() {
+                if ready.iter().all(|path| path.exists()) {
+                    std::fs::write(go, "go").expect("open the start gate");
+                    return;
+                }
+                let output = child.drained_output();
                 panic!(
-                    "child {index} exited before the gate opened with {status}\noutput:\n{}",
-                    child.output_so_far()
+                    "child {index} exited before the gate opened with {status}\noutput:\n{output}"
                 );
             }
         }
