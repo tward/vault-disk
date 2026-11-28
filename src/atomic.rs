@@ -360,10 +360,18 @@ pub fn truncate_file(path: &Path, len: u64) -> Result<()> {
     Ok(())
 }
 
+/// Sync the directory holding `path`'s final entry, so a rename, link, or
+/// unlink of that entry stays durable. A normal parent is synced; an empty
+/// parent, which a bare file name such as `f.bin` produces, syncs the
+/// current directory; and a path with no parent at all (the root or the
+/// empty path) returns success without a sync.
 pub(crate) fn sync_parent_dir(path: &Path) -> Result<()> {
     let Some(parent) = path.parent() else {
         return Ok(());
     };
+    if parent.as_os_str().is_empty() {
+        return sync_dir(Path::new("."));
+    }
     sync_dir(parent)
 }
 
@@ -657,5 +665,16 @@ mod tests {
         append_record_bytes(&path, b"keep\ncut\n").unwrap();
         truncate_file(&path, 5).unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"keep\n");
+    }
+
+    #[test]
+    fn bare_relative_name_syncs_the_current_directory() {
+        sync_parent_dir(Path::new("f.bin")).unwrap();
+    }
+
+    #[test]
+    fn path_without_parent_returns_ok_without_a_sync() {
+        sync_parent_dir(Path::new("/")).unwrap();
+        sync_parent_dir(Path::new("")).unwrap();
     }
 }
