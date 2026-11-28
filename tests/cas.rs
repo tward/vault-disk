@@ -140,6 +140,35 @@ fn publish_matching_digest_replaces_file_with_two_fsyncs() {
 }
 
 #[test]
+fn publish_stale_digest_conflicts_with_exactly_one_fsync() {
+    if child_role().is_none() {
+        run_isolated(
+            "publish_stale_digest_conflicts_with_exactly_one_fsync",
+            "publish-conflict-count",
+        );
+        return;
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("file.bin");
+    std::fs::write(&path, b"actual content").unwrap();
+    let stale = Digest::of(b"something else");
+
+    let before = testkit::fsync_count();
+    let err = publish_if_unchanged(&path, &stale, b"new content").unwrap_err();
+    let after = testkit::fsync_count();
+
+    expect_conflict(err, &path, stale, Some(Digest::of(b"actual content")));
+    assert_eq!(
+        after - before,
+        1,
+        "a conflicting publish fsyncs the temp file only"
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), b"actual content");
+    assert_no_temp_file(dir.path(), "file.bin");
+}
+
+#[test]
 fn publish_stale_digest_conflicts_and_leaves_file_untouched() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("file.bin");
