@@ -1,15 +1,20 @@
-//! Invariant checks for the crate itself: the dependency tree must stay free
-//! of C-toolchain crates so the crate builds without a C compiler, and every
-//! fsync call in `src/` must be counted through `vault_disk::atomic::testkit`.
+//! Invariant checks for the crate itself:
+//!
+//! 1. the dependency tree has no C-toolchain crate, so the crate builds
+//!    without a C compiler;
+//! 2. every fsync call in `src/` is counted through
+//!    `vault_disk::atomic::testkit`;
+//! 3. the library alone, built without dev-dependencies, compiles and lints
+//!    clean.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const FORBIDDEN: [&str; 4] = ["cc", "cmake", "bindgen", "pkg-config"];
 
-/// Parse the output of `cargo tree --prefix none` and return the forbidden
-/// crate names that appear as whole-name matches.
-fn find_violations(output: &str) -> Vec<&'static str> {
+/// Extract crate names from `cargo tree --prefix none` output: the first
+/// token of every line that is neither blank nor a bracketed section header.
+fn crate_names(output: &str) -> Vec<&str> {
     output
         .lines()
         .filter_map(|line| {
@@ -17,11 +22,21 @@ fn find_violations(output: &str) -> Vec<&'static str> {
             if trimmed.is_empty() || trimmed.starts_with('[') {
                 return None;
             }
-            let name = trimmed.split_whitespace().next()?;
+            trimmed.split_whitespace().next()
+        })
+        .collect()
+}
+
+/// Parse the output of `cargo tree --prefix none` and return the forbidden
+/// crate names that appear as whole-name matches, in output order.
+fn find_violations(output: &str) -> Vec<&'static str> {
+    crate_names(output)
+        .iter()
+        .filter_map(|name| {
             FORBIDDEN
                 .iter()
                 .copied()
-                .find(|forbidden| name == *forbidden)
+                .find(|forbidden| name == forbidden)
         })
         .collect()
 }
@@ -48,11 +63,7 @@ fn dependency_tree_has_no_c_toolchain_crates() {
         "cargo tree failed:\n{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let names = stdout
-        .lines()
-        .filter(|line| !line.trim().is_empty() && !line.trim_start().starts_with('['))
-        .filter_map(|line| line.split_whitespace().next())
-        .collect::<Vec<_>>();
+    let names = crate_names(&stdout);
     assert!(
         names.contains(&"vault-disk"),
         "cargo tree output does not include vault-disk:\n{stdout}"
@@ -103,6 +114,25 @@ fn violation_check_accepts_substring_names() {
 fn violation_check_accepts_clean_output() {
     let output = "vault-disk v0.1.0\nserde v1.0.229\nsha2 v0.11.2\nthiserror v2.0.21\n";
     assert!(find_violations(output).is_empty());
+}
+
+#[test]
+fn violation_check_reads_lines_after_a_header() {
+    let output = "vault-disk v0.1.0\n[build-dependencies]\ncc v1.2.3\n";
+    assert_eq!(find_violations(output), vec!["cc"]);
+    assert_eq!(crate_names(output), vec!["vault-disk", "cc"]);
+}
+
+#[test]
+fn violation_check_reports_cmake() {
+    let output = "vault-disk v0.1.0\ncmake v0.8.7\n";
+    assert_eq!(find_violations(output), vec!["cmake"]);
+}
+
+#[test]
+fn violation_check_reports_bindgen() {
+    let output = "vault-disk v0.1.0\nbindgen v0.69.5\n";
+    assert_eq!(find_violations(output), vec!["bindgen"]);
 }
 
 /// Whether `line` contains `sync_all` or `sync_data` as a whole identifier.
