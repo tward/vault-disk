@@ -60,13 +60,13 @@ pub fn run_isolated(test_name: &str, role: &str) {
 /// A child test process whose stdout and stderr are piped and drained by
 /// background threads, so a blocked child cannot stall on a full output
 /// pipe.
-pub struct KilledChild {
+pub struct TestChild {
     child: std::process::Child,
     output: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
     drain: Vec<std::thread::JoinHandle<()>>,
 }
 
-impl KilledChild {
+impl TestChild {
     /// Spawn `command` with piped stdout and stderr, draining both into
     /// memory in background threads.
     pub fn spawn_from(mut command: std::process::Command) -> std::io::Result<Self> {
@@ -81,7 +81,7 @@ impl KilledChild {
         let stdout_thread = std::thread::spawn(move || drain_into(stdout, &out));
         let out = output.clone();
         let stderr_thread = std::thread::spawn(move || drain_into(stderr, &out));
-        Ok(KilledChild {
+        Ok(TestChild {
             child,
             output,
             drain: vec![stdout_thread, stderr_thread],
@@ -106,7 +106,7 @@ impl KilledChild {
     }
 }
 
-impl Drop for KilledChild {
+impl Drop for TestChild {
     /// A child still running when this is dropped is killed and reaped, so
     /// a failing test never leaves a child process behind.
     fn drop(&mut self) {
@@ -140,7 +140,7 @@ fn drain_into(
 /// available if the child exits before the marker appears; kills the child
 /// and fails if the deadline passes. The deadline is a heuristic that only
 /// bounds a run that would otherwise hang.
-pub fn wait_for_marker(child: &mut KilledChild, marker: &std::path::Path) {
+pub fn wait_for_marker(child: &mut TestChild, marker: &std::path::Path) {
     let start = std::time::Instant::now();
     let deadline = std::time::Duration::from_secs(30);
     loop {
@@ -166,7 +166,7 @@ pub fn wait_for_marker(child: &mut KilledChild, marker: &std::path::Path) {
 
 /// Kill the child, reap it, and assert that it was terminated by signal 9.
 #[cfg(unix)]
-pub fn kill_and_reap(child: &mut KilledChild) {
+pub fn kill_and_reap(child: &mut TestChild) {
     use std::os::unix::process::ExitStatusExt;
     child.child.kill().expect("failed to kill the child");
     let status = child.child.wait().expect("failed to reap the child");
@@ -180,7 +180,7 @@ pub fn kill_and_reap(child: &mut KilledChild) {
 /// child and fails if the deadline passes; the deadline is a heuristic that
 /// only bounds a run that would otherwise hang.
 pub fn wait_for_exit(
-    child: &mut KilledChild,
+    child: &mut TestChild,
     deadline: std::time::Duration,
 ) -> std::process::ExitStatus {
     let start = std::time::Instant::now();
@@ -240,7 +240,7 @@ pub fn pass_gate(ready: &std::path::Path, go: &std::path::Path) {
 pub fn wait_for_ready_and_open_gate(
     ready: &[&std::path::Path],
     go: &std::path::Path,
-    children: &mut [KilledChild],
+    children: &mut [TestChild],
 ) {
     let deadline = std::time::Duration::from_secs(30);
     let start = std::time::Instant::now();

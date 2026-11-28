@@ -88,11 +88,14 @@ fn assert_single_orphan_then_sweep(dest: &Path, must_survive: Option<&str>) {
 }
 
 /// The parent side of a kill test: the starting state, the spawned child.
+/// `child` is declared before the temp directory field so that, on every
+/// drop path (including unwinding from a panic in the parent), the child is
+/// killed and reaped before the directory is removed.
 struct ParentRun {
-    _dir: tempfile::TempDir,
+    child: support::TestChild,
     dest: PathBuf,
     marker: PathBuf,
-    child: support::KilledChild,
+    _dir: tempfile::TempDir,
 }
 
 /// Build the starting state and spawn the child. With `Some(bytes)` the
@@ -110,12 +113,12 @@ fn start_parent(test_name: &str, dest_bytes: Option<&[u8]>) -> ParentRun {
     let marker = dir.path().join("marker");
     let mut command = support::child_command(test_name, "child");
     command.env(DEST_ENV, &dest).env(MARKER_ENV, &marker);
-    let child = support::KilledChild::spawn_from(command).expect("spawn the child");
+    let child = support::TestChild::spawn_from(command).expect("spawn the child");
     ParentRun {
-        _dir: dir,
+        child,
         dest,
         marker,
-        child,
+        _dir: dir,
     }
 }
 

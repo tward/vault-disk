@@ -60,7 +60,7 @@ fn lock_guarded_counter_keeps_every_update() {
             .env(COUNTER_LOCK_ENV, &lock)
             .env(READY_ENV, &ready[worker as usize])
             .env(GO_ENV, &go);
-        children.push(support::KilledChild::spawn_from(command).expect("spawn the counter worker"));
+        children.push(support::TestChild::spawn_from(command).expect("spawn the counter worker"));
     }
     let ready_paths: Vec<&Path> = ready.iter().map(PathBuf::as_path).collect();
     support::wait_for_ready_and_open_gate(&ready_paths, &go, &mut children);
@@ -143,7 +143,7 @@ fn create_exclusive_elects_exactly_one_winner() {
             .env(CREATE_FILL_ENV, (worker + 1).to_string())
             .env(READY_ENV, &ready[worker as usize])
             .env(GO_ENV, &go);
-        children.push(support::KilledChild::spawn_from(command).expect("spawn the create worker"));
+        children.push(support::TestChild::spawn_from(command).expect("spawn the create worker"));
     }
     let ready_paths: Vec<&Path> = ready.iter().map(PathBuf::as_path).collect();
     support::wait_for_ready_and_open_gate(&ready_paths, &go, &mut children);
@@ -243,7 +243,7 @@ fn killed_lock_holder_releases_the_lock() {
     command
         .env(HOLDER_LOCK_ENV, &lock)
         .env(HOLDER_MARKER_ENV, &marker);
-    let mut child = support::KilledChild::spawn_from(command).expect("spawn the lock holder");
+    let mut child = support::TestChild::spawn_from(command).expect("spawn the lock holder");
     support::wait_for_marker(&mut child, &marker);
     assert!(
         PathLock::try_acquire(&lock)
@@ -321,7 +321,7 @@ fn run_reader_test(test_name: &str) {
         .env(PUBLISH_FILE_ENV, &path)
         .env(PUBLISH_STOP_ENV, &stop)
         .env(PUBLISH_READY_ENV, &ready);
-    let mut child = support::KilledChild::spawn_from(command).expect("spawn the publisher");
+    let mut child = support::TestChild::spawn_from(command).expect("spawn the publisher");
     support::wait_for_marker(&mut child, &ready);
     observe_switches(&path, &a, &b);
     std::fs::write(&stop, "stop").expect("create the stop file");
