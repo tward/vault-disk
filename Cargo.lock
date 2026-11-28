@@ -351,6 +351,7 @@ dependencies = [
  "tempfile",
  "thiserror",
  "uuid",
+ "vault-disk",
 ]
 
 [[package]]

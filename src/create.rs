@@ -76,12 +76,13 @@ pub fn create_exclusive(path: &Path, bytes: &[u8]) -> Result<Digest, CreateErr> 
 
     let tmp = temp_sibling(path);
     let mut temp_guard = TempFileGuard::new(tmp.clone());
-    write_temp_file(&tmp, Fsync::Durable, None, |writer| {
+    write_temp_file(&tmp, Fsync::Durable, None, None, |writer| {
         writer.write_all(bytes).map_err(|source| AtomicErr::Io {
             path: tmp.to_path_buf(),
             source,
         })
     })?;
+    crate::failpoint::reached(crate::failpoint::Stage::CreateTempSynced);
 
     std::fs::hard_link(&tmp, path).map_err(|source| {
         if source.kind() == io::ErrorKind::AlreadyExists {
@@ -96,6 +97,7 @@ pub fn create_exclusive(path: &Path, bytes: &[u8]) -> Result<Digest, CreateErr> 
         }
     })?;
     temp_guard.disarm();
+    crate::failpoint::reached(crate::failpoint::Stage::CreatePublished);
 
     std::fs::remove_file(&tmp).map_err(|source| {
         CreateErr::Io(AtomicErr::Io {

@@ -11,6 +11,12 @@ pub mod atomic;
 pub mod lock;
 pub mod single_flight;
 
+#[cfg(feature = "failpoints")]
+#[doc(hidden)]
+pub mod failpoint;
+#[cfg(not(feature = "failpoints"))]
+mod failpoint;
+
 mod cas;
 mod create;
 mod digest;

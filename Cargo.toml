@@ -6,6 +6,9 @@ rust-version = "1.89"
 license = "MIT"
 description = "Filesystem primitives for programs that share files across processes: atomic publish, advisory locking, and compare-and-swap on a content digest."
 
+[features]
+failpoints = []
+
 [dependencies]
 serde = "1"
 serde_json = "1"
@@ -16,3 +19,4 @@ uuid = { version = "1", features = ["v7"] }
 [dev-dependencies]
 serde = { version = "1", features = ["derive"] }
 tempfile = "3"
+vault-disk = { path = ".", features = ["failpoints"] }

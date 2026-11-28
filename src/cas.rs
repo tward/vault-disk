@@ -105,13 +105,20 @@ pub fn publish_if_unchanged(
 
     let tmp = temp_sibling(&resolved);
     let mut temp_guard = TempFileGuard::new(tmp.clone());
-    write_temp_file(&tmp, Fsync::Durable, mode, |writer| {
-        writer.write_all(bytes).map_err(|source| AtomicErr::Io {
-            path: tmp.to_path_buf(),
-            source,
-        })
-    })
+    write_temp_file(
+        &tmp,
+        Fsync::Durable,
+        mode,
+        Some(crate::failpoint::Stage::PublishTempWritten),
+        |writer| {
+            writer.write_all(bytes).map_err(|source| AtomicErr::Io {
+                path: tmp.to_path_buf(),
+                source,
+            })
+        },
+    )
     .map_err(CasErr::Io)?;
+    crate::failpoint::reached(crate::failpoint::Stage::PublishTempSynced);
 
     let current = match std::fs::read(&resolved) {
         Ok(current) => current,
@@ -131,6 +138,7 @@ pub fn publish_if_unchanged(
 
     std::fs::rename(&tmp, &resolved).map_err(|source| io_error(&resolved, source))?;
     temp_guard.disarm();
+    crate::failpoint::reached(crate::failpoint::Stage::PublishRenamed);
     sync_parent_dir(&resolved).map_err(CasErr::Io)?;
     Ok(Digest::of(bytes))
 }

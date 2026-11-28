@@ -64,6 +64,26 @@ fn dependency_tree_has_no_c_toolchain_crates() {
     );
 }
 
+/// The configuration a consumer builds, the library alone, must compile and
+/// lint clean. Building only the library target leaves dev-dependencies out,
+/// so the `failpoints` feature the self dev-dependency enables for test
+/// targets is off here.
+#[test]
+fn library_alone_compiles_and_lints_clean() {
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
+    let output = Command::new(&cargo)
+        .args(["clippy", "--lib", "--locked", "--manifest-path"])
+        .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"))
+        .args(["--", "-D", "warnings"])
+        .output()
+        .expect("failed to run cargo clippy");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "the library built alone, without the failpoints feature, must compile and lint clean:\n{stderr}"
+    );
+}
+
 #[test]
 fn violation_check_rejects_listed_crates() {
     let dirty = "vault-disk v0.1.0\ncc v1.2.3\n";

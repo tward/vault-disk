@@ -87,7 +87,7 @@ pub fn link_executable_atomically(src: &Path, dst: &Path) -> Result<()> {
                 path: src.to_path_buf(),
                 source,
             })?;
-            write_temp_file(tmp, Fsync::Durable, Some(0o755), |writer| {
+            write_temp_file(tmp, Fsync::Durable, Some(0o755), None, |writer| {
                 writer.write_all(&bytes).map_err(|source| AtomicErr::Io {
                     path: tmp.to_path_buf(),
                     source,
@@ -203,7 +203,7 @@ fn replace_whole_file(
     encode: impl FnOnce(&mut BufWriter<File>, &Path) -> Result<()>,
 ) -> Result<()> {
     publish_temp(path, fsync, |tmp| {
-        write_temp_file(tmp, fsync, mode, |writer| encode(writer, tmp))
+        write_temp_file(tmp, fsync, mode, None, |writer| encode(writer, tmp))
     })
 }
 
@@ -211,6 +211,7 @@ pub(crate) fn write_temp_file(
     tmp: &Path,
     fsync: Fsync,
     mode: Option<u32>,
+    after_flush: Option<crate::failpoint::Stage>,
     encode: impl FnOnce(&mut BufWriter<File>) -> Result<()>,
 ) -> Result<()> {
     let file = create_temp_file(tmp, mode).map_err(|source| AtomicErr::Io {
@@ -223,6 +224,9 @@ pub(crate) fn write_temp_file(
         path: tmp.to_path_buf(),
         source: source.into_error(),
     })?;
+    if let Some(stage) = after_flush {
+        crate::failpoint::reached(stage);
+    }
     if fsync == Fsync::Durable {
         testkit::count_fsync();
         file.sync_all().map_err(|source| AtomicErr::Io {
@@ -247,6 +251,7 @@ fn publish_temp(
     let tmp = temp_sibling(path);
     let mut temp_guard = TempFileGuard::new(tmp.clone());
     materialize(&tmp)?;
+    crate::failpoint::reached(crate::failpoint::Stage::ReplaceBeforeRename);
     std::fs::rename(&tmp, path).map_err(|source| AtomicErr::Io {
         path: path.to_path_buf(),
         source,

@@ -51,3 +51,106 @@ pub fn run_isolated(test_name: &str, role: &str) {
         "child did not run exactly one test\nstdout:\n{stdout}\nstderr:\n{stderr}"
     );
 }
+
+/// A child test process whose stdout and stderr are piped and drained by
+/// background threads, so a blocked child cannot stall on a full output
+/// pipe.
+pub struct KilledChild {
+    child: std::process::Child,
+    output: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
+}
+
+impl KilledChild {
+    /// Spawn `command` with piped stdout and stderr, draining both into
+    /// memory in background threads.
+    pub fn spawn_from(mut command: std::process::Command) -> std::io::Result<Self> {
+        command
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+        let mut child = command.spawn()?;
+        let stdout = child.stdout.take().expect("stdout is piped");
+        let stderr = child.stderr.take().expect("stderr is piped");
+        let output = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let out = output.clone();
+        std::thread::spawn(move || drain_into(stdout, &out));
+        let out = output.clone();
+        std::thread::spawn(move || drain_into(stderr, &out));
+        Ok(KilledChild { child, output })
+    }
+
+    /// Everything the child has printed so far.
+    pub fn output_so_far(&self) -> String {
+        let guard = self.output.lock().expect("output mutex poisoned");
+        String::from_utf8_lossy(&guard).into_owned()
+    }
+}
+
+impl Drop for KilledChild {
+    /// A child still running when this is dropped is killed and reaped, so
+    /// a failing test never leaves a child process behind.
+    fn drop(&mut self) {
+        if self.child.try_wait().ok().flatten().is_none() {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+}
+
+fn drain_into(
+    pipe: impl std::io::Read + Send + 'static,
+    output: &std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
+) {
+    use std::io::Read;
+    let mut reader = std::io::BufReader::new(pipe);
+    let mut buffer = [0u8; 4096];
+    loop {
+        match reader.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(n) => output
+                .lock()
+                .expect("output mutex poisoned")
+                .extend_from_slice(&buffer[..n]),
+            Err(_) => break,
+        }
+    }
+}
+
+/// Wait until `marker` exists. Fails with the child's output where
+/// available if the child exits before the marker appears; kills the child
+/// and fails if the deadline passes. The deadline is a heuristic that only
+/// bounds a run that would otherwise hang.
+pub fn wait_for_marker(child: &mut KilledChild, marker: &std::path::Path) {
+    let start = std::time::Instant::now();
+    let deadline = std::time::Duration::from_secs(30);
+    loop {
+        if marker.exists() {
+            return;
+        }
+        match child.child.try_wait() {
+            Ok(Some(status)) => panic!(
+                "child exited before the marker appeared with {status}\noutput:\n{}",
+                child.output_so_far()
+            ),
+            Ok(None) => {}
+            Err(source) => panic!("failed to poll the child: {source}"),
+        }
+        if start.elapsed() >= deadline {
+            let _ = child.child.kill();
+            let _ = child.child.wait();
+            panic!("marker did not appear within {deadline:?}");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+/// Kill the child, reap it, and assert that it was terminated by signal 9.
+#[cfg(unix)]
+pub fn kill_and_reap(child: &mut KilledChild) {
+    use std::os::unix::process::ExitStatusExt;
+    child.child.kill().expect("failed to kill the child");
+    let status = child.child.wait().expect("failed to reap the child");
+    let signal = status
+        .signal()
+        .expect("the child did not die from a signal");
+    assert_eq!(signal, 9, "the child was terminated by signal {signal}");
+}
