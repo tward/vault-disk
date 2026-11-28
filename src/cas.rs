@@ -58,23 +58,24 @@ fn io_error(path: &Path, source: io::Error) -> CasErr {
 /// `expected` is the digest of an earlier read of the same file (see
 /// [`crate::read_with_digest`]). The path is first resolved with
 /// `canonicalize`, and a file missing at this point returns
-/// [`CasErr::Conflict`] with `found` set to `None`. After `canonicalize`
-/// succeeds, the resolved file's metadata is read on Unix, for its
-/// permission bits. A file missing at that step returns
+/// [`CasErr::Conflict`] with `found` set to `None`. Any other `canonicalize`
+/// error returns [`CasErr::Io`], before any temp file exists and with no fsync.
+/// After `canonicalize` succeeds, the resolved file's metadata is read on Unix,
+/// for its permission bits. A file missing at that step returns
 /// [`CasErr::Conflict`] with `found` set to `None`, and any other error at
 /// that step returns [`CasErr::Io`]. Both outcomes, like the missing file at
 /// resolution, happen before any temp file exists and with no fsync issued.
 /// A call that passes both steps writes `bytes` to a temp file beside the
-/// resolved file and fsyncs that temp file before comparing (the first
-/// fsync). The file is then read and compared exactly once against
-/// `expected`; on a mismatch the call returns [`CasErr::Conflict`], having
-/// issued one fsync and removed its temp file on return. If the file
-/// disappears after the temp file is written, the read of it fails and the
-/// call returns [`CasErr::Conflict`] with `found` set to `None`, having
-/// issued one fsync and removed its temp file on return. On a match the
-/// temp file is renamed over the file, after which the parent directory is
-/// fsynced. A successful call issues exactly two fsyncs, and a call that
-/// returns with success or any error leaves no temp file.
+/// resolved file and fsyncs that temp file before comparing (the first fsync).
+/// The file is then read and compared exactly once against `expected`; on
+/// a mismatch the call returns [`CasErr::Conflict`], having issued one fsync
+/// and removed its temp file on return. If the file disappears after the temp
+/// file is written, the read of it fails and the call returns
+/// [`CasErr::Conflict`] with `found` set to `None`, having issued one fsync
+/// and removed its temp file on return. On a match the temp file is renamed
+/// over the file, after which the parent directory is fsynced. A successful
+/// call issues exactly two fsyncs, and a call that returns with success or any
+/// error leaves no temp file.
 ///
 /// Symlinks are followed: when `path` is a symlink, the file it resolves to
 /// is replaced and the symlink is left in place. The replacement carries
@@ -161,7 +162,9 @@ pub fn publish_if_unchanged(
 /// `expected` is the digest of an earlier read of the same file (see
 /// [`crate::read_with_digest`]). On a match, the directory entry at `path`
 /// is removed and the parent directory fsynced, so a successful call issues
-/// exactly one fsync.
+/// exactly one fsync. A conflict, from a stale digest or from a missing file,
+/// returns [`CasErr::Conflict`] before anything is removed and with no fsync;
+/// for a missing file, `found` is `None`.
 ///
 /// The read follows symlinks: when `path` is a symlink, the target's
 /// content is compared and the link itself is removed, leaving the target.
