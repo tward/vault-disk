@@ -3,13 +3,15 @@
 //! published, linked, locked, and swept in the process's current directory.
 //! The lock test covers `PathLock` on a bare relative lock name,
 //! including that a held guard excludes a second acquirer of the same
-//! name. The sweep test covers the temp-sibling sweep of a bare name,
-//! including the age rule, the stem prefix rule, and the no-parent
-//! paths; the other tests cover the durable operations plus the
-//! remaining file operations on bare names. The working directory and
-//! the fsync counter are both process-wide, so the assertions run in
-//! a child process whose working directory is a fresh temp directory
-//! and which runs exactly one test.
+//! name. It also covers exclusion when the same lock file is named
+//! with a `./` prefix and by its absolute path. The sweep test covers
+//! the temp-sibling sweep of a bare name, including the age rule, the
+//! stem prefix rule, and the no-parent paths; the other tests cover
+//! the durable operations plus the remaining file operations on bare
+//! names. The working directory and the fsync counter are both
+//! process-wide, so the assertions run in a child process whose
+//! working directory is a fresh temp directory and which runs exactly
+//! one test.
 
 mod support;
 
@@ -238,6 +240,32 @@ fn path_lock_succeeds_on_bare_lock_names() {
         Err(err) => panic!("try_acquire on a held bare lock name must not error: {err}"),
         Ok(Some(_)) => {
             panic!("a held bare lock name must exclude a second acquirer of the same name")
+        }
+        Ok(None) => {}
+    }
+    match vault_disk::lock::PathLock::try_acquire(Path::new("./first.lock")) {
+        Err(err) => {
+            panic!("try_acquire on ./first.lock while the bare name is held must not error: {err}")
+        }
+        Ok(Some(_)) => {
+            panic!(
+                "a held bare lock name must exclude an acquirer naming the same file as ./first.lock"
+            )
+        }
+        Ok(None) => {}
+    }
+    match vault_disk::lock::PathLock::try_acquire(
+        &std::env::current_dir().unwrap().join("first.lock"),
+    ) {
+        Err(err) => {
+            panic!(
+                "try_acquire on the absolute path of a held bare lock name must not error: {err}"
+            )
+        }
+        Ok(Some(_)) => {
+            panic!(
+                "a held bare lock name must exclude an acquirer naming the same file by its absolute path"
+            )
         }
         Ok(None) => {}
     }
