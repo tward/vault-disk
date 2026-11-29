@@ -37,13 +37,19 @@ pub enum CreateErr {
 /// Missing parent directories are created. The file is opened with no
 /// explicit mode, so it gets the process default permissions. A successful
 /// call issues exactly two fsyncs, the temp file and the parent directory
-/// after the temp file is removed, and no call that returns leaves a temp
-/// file behind.
+/// after the temp file is removed. A call that returns leaves no temp file
+/// behind, with the one exception described below.
 ///
 /// A hard link that fails for any other reason, for example on a
 /// filesystem without hard-link support, returns [`CreateErr::Io`] with
 /// nothing at `path` and no temp file left; there is no fallback that
 /// could expose an empty or partial file.
+///
+/// A [`CreateErr::Io`] does not always mean nothing was created. The temp
+/// file is removed and the parent directory fsynced after the link, so a
+/// failure in either step returns `Io` with the complete file already at
+/// `path`. A failed removal is the exception above: it also leaves the temp
+/// file behind.
 ///
 /// # Example
 ///

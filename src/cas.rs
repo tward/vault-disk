@@ -16,6 +16,12 @@ use crate::digest::Digest;
 /// content: `path` is the path exactly as the caller passed it, `expected`
 /// is the digest the caller presented, and `found` is the digest of the
 /// file's actual content.
+///
+/// [`CasErr::Io`] wraps the [`AtomicErr`] of the step that failed. Its path
+/// is the one that step was working on, which is not always the path the
+/// caller passed. For [`publish_if_unchanged`] that is the caller's path
+/// when resolution fails, and afterwards the resolved file, its temp file,
+/// or its parent directory.
 #[derive(Debug, thiserror::Error)]
 pub enum CasErr {
     /// `found` is `None` when no file exists at the path.
@@ -76,6 +82,10 @@ fn io_error(path: &Path, source: io::Error) -> CasErr {
 /// over the file, after which the parent directory is fsynced. A successful
 /// call issues exactly two fsyncs, and a call that returns with success or any
 /// error leaves no temp file.
+///
+/// A [`CasErr::Io`] does not always mean the file is unchanged. The parent
+/// directory fsync runs after the rename, so a failure there returns `Io`
+/// with the new content already in place.
 ///
 /// Symlinks are followed: when `path` is a symlink, the file it resolves to
 /// is replaced and the symlink is left in place. The replacement carries
@@ -166,6 +176,13 @@ pub fn publish_if_unchanged(
 /// returns [`CasErr::Conflict`] before anything is removed and with no fsync;
 /// for a missing file, `found` is `None`. A read error other than a missing
 /// file returns [`CasErr::Io`] before anything is removed and with no fsync.
+/// A file that disappears between the comparison and the removal is also a
+/// [`CasErr::Conflict`] with `found` set to `None`: this call removed
+/// nothing and issued no fsync.
+///
+/// A [`CasErr::Io`] does not always mean the entry is still there. The
+/// parent directory fsync runs after the removal, so a failure there returns
+/// `Io` with the entry already removed.
 ///
 /// The read follows symlinks: when `path` is a symlink, the target's
 /// content is compared and the link itself is removed, leaving the target.
@@ -191,7 +208,13 @@ pub fn remove_if_unchanged(path: &Path, expected: &Digest) -> Result<(), CasErr>
             found: Some(found),
         });
     }
-    std::fs::remove_file(path).map_err(|source| io_error(path, source))?;
+    match std::fs::remove_file(path) {
+        Ok(()) => {}
+        Err(source) if source.kind() == io::ErrorKind::NotFound => {
+            return Err(missing_conflict(path, expected));
+        }
+        Err(source) => return Err(io_error(path, source)),
+    }
     sync_parent_dir(path).map_err(CasErr::Io)?;
     Ok(())
 }

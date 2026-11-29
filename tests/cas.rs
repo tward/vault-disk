@@ -362,6 +362,67 @@ fn publish_directory_returns_io_error_and_leaves_no_temp_file() {
     );
 }
 
+/// The path inside a `CasErr::Io`, or a panic showing what came back.
+fn expect_io_path<T: std::fmt::Debug>(result: Result<T, CasErr>) -> std::path::PathBuf {
+    match result {
+        Err(CasErr::Io(AtomicErr::Io { path, .. })) => path,
+        other => panic!("expected Err(CasErr::Io(AtomicErr::Io {{ .. }})), got {other:?}"),
+    }
+}
+
+#[test]
+fn publish_resolution_failure_reports_the_path_as_passed() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("plain.bin");
+    std::fs::write(&file, b"plain").unwrap();
+    // A regular file used as a directory component fails resolution with an
+    // error other than a missing file.
+    let path = file.join("child.bin");
+    let expected = Digest::of(b"anything");
+
+    let got = expect_io_path(publish_if_unchanged(&path, &expected, b"new content"));
+
+    assert_eq!(
+        got, path,
+        "a resolution failure must report the path as passed"
+    );
+    assert_eq!(std::fs::read(&file).unwrap(), b"plain");
+    assert_eq!(dir_entry_names(dir.path()), vec!["plain.bin".to_string()]);
+}
+
+#[cfg(unix)]
+#[test]
+fn publish_failure_after_resolution_reports_the_resolved_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("adir");
+    let link = dir.path().join("link");
+    std::fs::create_dir(&target).unwrap();
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    let resolved = std::fs::canonicalize(&target).unwrap();
+    let expected = Digest::of(b"anything");
+
+    // The link resolves to a directory, so the read of the resolved file is
+    // the step that fails.
+    let got = expect_io_path(publish_if_unchanged(&link, &expected, b"new content"));
+
+    assert_eq!(
+        got, resolved,
+        "a failure after resolution must report the resolved path"
+    );
+    assert_ne!(
+        got, link,
+        "the resolved path differs from the path as passed"
+    );
+    assert!(
+        std::fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink(),
+        "the link must remain a link"
+    );
+    assert_no_temp_file(dir.path(), "adir");
+}
+
 #[test]
 fn remove_matching_digest_removes_file_with_one_fsync() {
     if child_role().is_none() {
