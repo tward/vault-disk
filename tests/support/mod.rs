@@ -154,8 +154,10 @@ fn drain_into(
 /// carries the child's complete output, taken after the reap and after
 /// the output drains finish. On the deadline path, the only case that
 /// reads no output is a failed reap, where the child could not be
-/// reaped. The bound is 30 seconds, and the deadline is a heuristic
-/// that only bounds a run that would otherwise hang.
+/// reaped. A failed poll of the child panics with a message that
+/// carries the poll error, and reads no output. The bound is 30
+/// seconds, and the deadline is a heuristic that only bounds a run that
+/// would otherwise hang.
 pub fn wait_for_marker(child: &mut TestChild, marker: &std::path::Path) {
     wait_for_marker_within(child, marker, std::time::Duration::from_secs(30));
 }
@@ -169,8 +171,10 @@ pub fn wait_for_marker(child: &mut TestChild, marker: &std::path::Path) {
 /// fails with a message that carries the child's complete output, taken
 /// after the reap and after the output drains finish. On the deadline
 /// path, the only case that reads no output is a failed reap, where the
-/// child could not be reaped. The deadline is a heuristic that only
-/// bounds a run that would otherwise hang.
+/// child could not be reaped. A failed poll of the child panics with a
+/// message that carries the poll error, and reads no output. The
+/// deadline is a heuristic that only bounds a run that would otherwise
+/// hang.
 pub fn wait_for_marker_within(
     child: &mut TestChild,
     marker: &std::path::Path,
@@ -248,8 +252,9 @@ pub fn kill_and_reap(child: &mut TestChild) {
 /// carries the child's complete output, taken after the child is reaped
 /// and the output drains finish. On the deadline path, the only case
 /// that reads no output is a failed reap, where the child could not be
-/// reaped. The deadline is a heuristic that only bounds a run that
-/// would otherwise hang.
+/// reaped. A failed poll of the child panics with a message that
+/// carries the poll error, and reads no output. The deadline is a
+/// heuristic that only bounds a run that would otherwise hang.
 pub fn wait_for_exit(
     child: &mut TestChild,
     deadline: std::time::Duration,
@@ -317,6 +322,8 @@ pub fn pass_gate(ready: &std::path::Path, go: &std::path::Path) {
 /// after the output drains finish. On the deadline path, the only case
 /// that reads no output is a failed reap: if any child cannot be
 /// reaped, the message names each failed reap and no child's output is
+/// read. A failed poll of a child panics with a message that carries
+/// that child's index and the poll error, and no child's output is
 /// read. The bound is 30 seconds, and the deadline is a heuristic that
 /// only bounds a run that would otherwise hang.
 pub fn wait_for_ready_and_open_gate(
@@ -340,6 +347,8 @@ pub fn wait_for_ready_and_open_gate(
 /// after the output drains finish. On the deadline path, the only case
 /// that reads no output is a failed reap: if any child cannot be
 /// reaped, the message names each failed reap and no child's output is
+/// read. A failed poll of a child panics with a message that carries
+/// that child's index and the poll error, and no child's output is
 /// read. The deadline is a heuristic that only bounds a run that would
 /// otherwise hang.
 pub fn wait_for_ready_and_open_gate_within(
