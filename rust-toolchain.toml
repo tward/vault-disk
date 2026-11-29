@@ -1,0 +1,6 @@
+[toolchain]
+# An exact pin, so every machine runs the same compiler, rustfmt, and clippy.
+# The checks deny warnings, and a newer clippy adds lints. Consumers are not
+# bound by this file: `rust-version` in Cargo.toml is the floor they build on.
+channel = "1.97.1"
+components = ["rustfmt", "clippy"]

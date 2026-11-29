@@ -134,6 +134,10 @@ dev-dependencies with the `derive` feature: a test fixture derives
 
 ## Development
 
+`rust-toolchain.toml` pins the exact toolchain the checks run on, so every
+machine uses the same compiler and clippy. It does not bind consumers, who
+build on Rust 1.89 or later.
+
 The checks a contributor runs:
 
 ```sh
