@@ -49,7 +49,7 @@ impl FromStr for Digest {
             return Err(DigestParseErr(()));
         }
         let mut out = [0u8; 32];
-        for (i, pair) in bytes.chunks_exact(2).enumerate() {
+        for (i, pair) in bytes.as_chunks::<2>().0.iter().enumerate() {
             out[i] = (hex_value(pair[0]).ok_or(DigestParseErr(()))? << 4)
                 | hex_value(pair[1]).ok_or(DigestParseErr(()))?;
         }
@@ -109,7 +109,7 @@ mod tests {
     fn as_bytes_spells_the_display_hex() {
         let digest = Digest::of(b"abc");
         let mut expected = [0u8; 32];
-        for (slot, pair) in ABC_DIGEST.as_bytes().chunks_exact(2).enumerate() {
+        for (slot, pair) in ABC_DIGEST.as_bytes().as_chunks::<2>().0.iter().enumerate() {
             expected[slot] = u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap();
         }
         assert_eq!(digest.as_bytes(), &expected);
