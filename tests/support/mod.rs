@@ -116,6 +116,8 @@ impl Drop for TestChild {
 
 /// Fail if the child has already exited. `who` names the child in the
 /// failure message, which carries the child's complete output.
+/// A failed poll of the child panics with a message that carries the
+/// poll error, and reads no output.
 pub fn fail_if_exited(child: &mut TestChild, who: &str) {
     match child.child.try_wait() {
         Ok(Some(status)) => {
