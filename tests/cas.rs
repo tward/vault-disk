@@ -341,6 +341,28 @@ fn publish_after_unlocked_write_conflicts_with_new_content() {
 }
 
 #[test]
+fn publish_directory_returns_io_error_and_leaves_no_temp_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("adir");
+    std::fs::create_dir(&path).unwrap();
+    let expected = Digest::of(b"anything");
+
+    let result = publish_if_unchanged(&path, &expected, b"new content");
+    match result {
+        Err(CasErr::Io(_)) => {}
+        other => panic!("expected Err(CasErr::Io(_)), got {other:?}"),
+    }
+
+    assert!(path.is_dir(), "the directory must remain");
+    let entries = dir_entry_names(dir.path());
+    assert_eq!(
+        entries,
+        vec!["adir".to_string()],
+        "directory must hold the directory and nothing else: {entries:?}"
+    );
+}
+
+#[test]
 fn remove_matching_digest_removes_file_with_one_fsync() {
     if child_role().is_none() {
         run_isolated(
